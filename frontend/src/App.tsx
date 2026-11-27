@@ -18,6 +18,8 @@ import {
   useUpdateNodeInternals,
 } from '@xyflow/react';
 import {
+  Check,
+  ChevronDown,
   Code2,
   CopyPlus,
   EyeOff,
@@ -162,6 +164,8 @@ export function App() {
 
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [pipelineMenuOpen, setPipelineMenuOpen] = useState(false);
+  const pipelineMenuRef = useRef<HTMLDivElement | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('block');
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
@@ -577,6 +581,17 @@ export function App() {
     }, 600);
     return () => clearTimeout(timer);
   }, [dirty, activePipelineId, saving, pipelineName, buildCurrentGraph]);
+
+  useEffect(() => {
+    if (!pipelineMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (pipelineMenuRef.current && !pipelineMenuRef.current.contains(e.target as globalThis.Node)) {
+        setPipelineMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [pipelineMenuOpen]);
 
   // Undo / Redo keyboard shortcuts (Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z)
   useEffect(() => {
@@ -1096,99 +1111,112 @@ export function App() {
   return (
     <div className="studio-shell">
       <header className="topbar">
-        <div className="brand">
-          <div className="brand-logo">
-            <img src="/cheybuild-icon.png" alt="CheyBuild logo" />
+        <div className="topbar-left">
+          <div className="brand" title="CheyBuild — Build with Victory · Powered by Jenkins Core">
+            <div className="brand-logo">
+              <img src="/cheybuild-icon.png" alt="CheyBuild logo" />
+            </div>
+            <div className="brand-text">
+              <div className="brand-title">CheyBuild</div>
+              <div className="brand-sub">Build with Victory</div>
+            </div>
           </div>
-          <div>
-            <div className="brand-title">CheyBuild</div>
-            <div className="brand-sub">Build with Victory · Powered by Jenkins Core</div>
+
+          <span className="topbar-sep" aria-hidden="true">/</span>
+
+          <div className="pipeline-switcher" ref={pipelineMenuRef}>
+            <input
+              className="pipeline-name-inline"
+              value={pipelineName}
+              onChange={(e) => {
+                setPipelineName(e.target.value);
+                setDirty(true);
+              }}
+              placeholder="Untitled Pipeline"
+              title="Click to rename pipeline"
+            />
+            <button
+              type="button"
+              className="pipeline-menu-trigger"
+              onClick={() => setPipelineMenuOpen((v) => !v)}
+              title="Switch, create, duplicate, import, or delete pipeline"
+              aria-label="Pipeline Menu"
+              aria-expanded={pipelineMenuOpen}
+            >
+              <ChevronDown size={14} />
+            </button>
+
+            {pipelineMenuOpen && (
+              <div className="pipeline-popover" role="menu">
+                <div className="popover-section-label">Pipelines ({pipelines.length})</div>
+                <div className="popover-scroll">
+                  {pipelines.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`popover-item ${p.id === activePipelineId ? 'active' : ''}`}
+                      onClick={() => {
+                        setPipelineMenuOpen(false);
+                        void selectPipeline(p);
+                      }}
+                    >
+                      <span className="popover-item-text">{p.name}</span>
+                      {p.id === activePipelineId && <Check size={13} />}
+                    </button>
+                  ))}
+                </div>
+                <div className="popover-divider" />
+                <button
+                  type="button"
+                  className="popover-item"
+                  onClick={() => {
+                    setPipelineMenuOpen(false);
+                    void handleCreateNew();
+                  }}
+                >
+                  <Plus size={13} /> <span>New Pipeline</span>
+                </button>
+                <button
+                  type="button"
+                  className="popover-item"
+                  onClick={() => {
+                    setPipelineMenuOpen(false);
+                    void handleDuplicate();
+                  }}
+                >
+                  <CopyPlus size={13} /> <span>Duplicate Pipeline</span>
+                </button>
+                <button
+                  type="button"
+                  className="popover-item"
+                  onClick={() => {
+                    setPipelineMenuOpen(false);
+                    setImportModalOpen(true);
+                  }}
+                >
+                  <FileCode size={13} /> <span>Import Jenkinsfile</span>
+                </button>
+                <div className="popover-divider" />
+                <button
+                  type="button"
+                  className="popover-item danger"
+                  disabled={pipelines.length <= 1}
+                  onClick={() => {
+                    setPipelineMenuOpen(false);
+                    void handleDeleteCurrent();
+                  }}
+                >
+                  <Trash2 size={13} /> <span>Delete Pipeline</span>
+                </button>
+              </div>
+            )}
           </div>
-        </div>
-
-        <div className="topbar-center">
-          <select
-            className="select-input"
-            value={activePipelineId}
-            onChange={(e) => {
-              const found = pipelines.find((p) => p.id === e.target.value);
-              if (found) void selectPipeline(found);
-            }}
-          >
-            {pipelines.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-
-          <input
-            className="text-input"
-            style={{ width: 190 }}
-            value={pipelineName}
-            onChange={(e) => {
-              setPipelineName(e.target.value);
-              setDirty(true);
-            }}
-            placeholder="Pipeline Name"
-          />
-
-          <button type="button" className="btn btn-sm" onClick={handleCreateNew} title="New Pipeline">
-            <Plus size={13} /> New
-          </button>
-          <button type="button" className="btn btn-sm" onClick={handleDuplicate} title="Duplicate">
-            <CopyPlus size={13} />
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={handleDeleteCurrent}
-            disabled={pipelines.length <= 1}
-            title="Delete Pipeline"
-          >
-            <Trash2 size={13} />
-          </button>
         </div>
 
         <div className="topbar-actions">
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Google shadcn theme`}
-            aria-label="Toggle Theme"
-          >
-            {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
-          </button>
-
-          <button type="button" className="btn btn-sm" onClick={() => setImportModalOpen(true)}>
-            <FileCode size={13} /> Import Jenkinsfile
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setJenkinsModalOpen(true)}
-            title="Configure Jenkins Core Server"
-          >
-            <Server
-              size={13}
-              style={{ color: jenkinsStatus?.connected ? 'var(--success)' : 'var(--warning)' }}
-            />
-            {jenkinsStatus?.connected
-              ? `Jenkins v${jenkinsStatus.jenkinsVersion ?? ''}`
-              : 'Jenkins Core'}
-          </button>
-
-          {jenkinsStatus?.connected && (
-            <button type="button" className="btn btn-sm" onClick={handleSyncJenkins}>
-              <UploadCloud size={13} /> Sync Job
-            </button>
-          )}
-
           {targetMode === 'sandbox' && hasBranchRules && (
             <select
-              className="select-input"
+              className="select-input topbar-control"
               value={sandboxBranch}
               onChange={(e) => setSandboxBranch(e.target.value)}
               title="Simulated Git branch for when { branch } rules"
@@ -1203,7 +1231,7 @@ export function App() {
 
           {targetMode === 'sandbox' && deployEnvChoices.length > 0 && (
             <select
-              className="select-input"
+              className="select-input topbar-control"
               value={sandboxTargetEnv || deployEnvChoices[0]}
               onChange={(e) => setSandboxTargetEnv(e.target.value)}
               title="TARGET_ENV parameter for multi-environment promotion"
@@ -1217,31 +1245,70 @@ export function App() {
           )}
 
           <select
-            className="select-input"
+            className="select-input topbar-control"
             value={targetMode}
             onChange={(e) => setTargetMode(e.target.value as RunTargetMode)}
-            title="Choose where to run"
+            title="Choose execution runner"
           >
-            <option value="sandbox">Run in Local Sandbox</option>
-            <option value="jenkins">Run on Jenkins Core</option>
+            <option value="sandbox">Local Sandbox</option>
+            <option value="jenkins">Jenkins Core</option>
           </select>
 
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn topbar-btn"
+            onClick={() => setJenkinsModalOpen(true)}
+            title="Configure Jenkins Core Server"
+          >
+            <Server
+              size={13}
+              style={{ color: jenkinsStatus?.connected ? 'var(--success)' : 'var(--warning)' }}
+            />
+            <span>
+              {jenkinsStatus?.connected
+                ? `Jenkins v${jenkinsStatus.jenkinsVersion ?? ''}`
+                : 'Jenkins'}
+            </span>
+          </button>
+
+          {jenkinsStatus?.connected && (
+            <button
+              type="button"
+              className="btn topbar-btn"
+              onClick={handleSyncJenkins}
+              title="Push pipeline job to Jenkins Core"
+            >
+              <UploadCloud size={13} /> <span>Sync</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`btn topbar-btn ${dirty ? 'btn-save-dirty' : 'btn-ghost'}`}
             onClick={() => void handleSavePipeline()}
             disabled={saving}
+            title={dirty ? 'Save unsaved changes' : 'All changes saved'}
           >
-            <Save size={13} /> {dirty ? 'Save*' : 'Saved'}
+            <Save size={13} /> <span>{dirty ? 'Save*' : 'Saved'}</span>
           </button>
 
           <button
             type="button"
-            className="btn btn-success"
+            className="btn btn-success topbar-btn"
             onClick={() => void handleRunPipeline()}
             disabled={compiled ? !compiled.valid : false}
           >
-            <Play size={13} /> Run Pipeline
+            <Play size={13} /> <span>Run Pipeline</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-icon-only"
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} theme`}
+            aria-label="Toggle Theme"
+          >
+            {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
           </button>
         </div>
       </header>
@@ -1321,25 +1388,25 @@ export function App() {
             />
 
             {nodes.length === 0 && (
-              <div className="canvas-empty-cta">
-                <button
-                  type="button"
-                  className="canvas-empty-cta-btn"
-                  onClick={() => setPaletteOpen(true)}
-                  title="Add first block"
-                >
-                  <Plus size={26} />
-                </button>
-                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  Add first pipeline step...
+              <>
+                <div className="canvas-empty-cta">
+                  <button
+                    type="button"
+                    className="canvas-empty-cta-btn"
+                    onClick={() => setPaletteOpen(true)}
+                    title="Add first block"
+                  >
+                    <Plus size={26} />
+                  </button>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                    Add first pipeline step...
+                  </div>
                 </div>
-              </div>
+                <div className="canvas-empty-hint">
+                  Click <strong>+ Add Block</strong> or choose a starter template to get started
+                </div>
+              </>
             )}
-
-            <div className="canvas-empty-hint">
-              Click <strong>+</strong> to open Blocks &amp; Templates, or double-click any block to
-              edit &amp; test
-            </div>
             {initialLoaded && (
             <ReactFlow
               colorMode={theme}
@@ -1531,75 +1598,79 @@ export function App() {
                 position="top-right"
                 style={{
                   margin: `14px ${inspectorOpen ? 474 : 14}px 0 0`,
-                  display: 'flex',
-                  gap: 6,
                   transition: 'margin 0.2s ease',
                 }}
               >
-                <button
-                  type="button"
-                  className="btn btn-sm minimap-toggle-btn"
-                  onClick={handleUndo}
-                  disabled={undoStack.length === 0}
-                  title="Undo (Cmd+Z)"
-                >
-                  <Undo2 size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm minimap-toggle-btn"
-                  onClick={handleRedo}
-                  disabled={redoStack.length === 0}
-                  title="Redo (Cmd+Shift+Z)"
-                >
-                  <Redo2 size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm minimap-toggle-btn"
-                  onClick={handleTidyLayout}
-                  title="Auto-align blocks neatly (n8n Tidy Up)"
-                >
-                  <Wand2 size={12} /> Tidy Up
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm minimap-toggle-btn"
-                  onClick={handleBackToPipeline}
-                  title="Move camera back to your pipeline blocks"
-                >
-                  <LocateFixed size={12} /> Back to Pipeline
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm minimap-toggle-btn"
-                  onClick={() => {
-                    if (inspectorOpen && inspectorTab === 'settings') {
-                      setInspectorOpen(false);
-                    } else {
-                      setInspectorTab('settings');
-                      setInspectorOpen(true);
-                    }
-                  }}
-                  title="Pipeline Agent & Environment Settings"
-                >
-                  <Settings size={12} /> Settings
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm minimap-toggle-btn"
-                  onClick={() => {
-                    if (inspectorOpen && inspectorTab === 'code') {
-                      setInspectorOpen(false);
-                    } else {
-                      setInspectorTab('code');
-                      setInspectorOpen(true);
-                    }
-                  }}
-                  title="Preview Generated Jenkinsfile & XML"
-                >
-                  <Code2 size={12} /> Jenkinsfile
-                </button>
+                <div className="canvas-toolbar-pill">
+                  <button
+                    type="button"
+                    className="toolbar-pill-btn"
+                    onClick={handleUndo}
+                    disabled={undoStack.length === 0}
+                    title="Undo (Cmd+Z)"
+                    aria-label="Undo"
+                  >
+                    <Undo2 size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="toolbar-pill-btn"
+                    onClick={handleRedo}
+                    disabled={redoStack.length === 0}
+                    title="Redo (Cmd+Shift+Z)"
+                    aria-label="Redo"
+                  >
+                    <Redo2 size={13} />
+                  </button>
+                  <span className="toolbar-pill-sep" />
+                  <button
+                    type="button"
+                    className="toolbar-pill-btn"
+                    onClick={handleTidyLayout}
+                    title="Auto-align blocks neatly (Tidy Up)"
+                  >
+                    <Wand2 size={13} /> <span>Tidy Up</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="toolbar-pill-btn"
+                    onClick={handleBackToPipeline}
+                    title="Center / Back to Pipeline"
+                  >
+                    <LocateFixed size={13} /> <span>Fit</span>
+                  </button>
+                  <span className="toolbar-pill-sep" />
+                  <button
+                    type="button"
+                    className={`toolbar-pill-btn ${inspectorOpen && inspectorTab === 'settings' ? 'active' : ''}`}
+                    onClick={() => {
+                      if (inspectorOpen && inspectorTab === 'settings') {
+                        setInspectorOpen(false);
+                      } else {
+                        setInspectorTab('settings');
+                        setInspectorOpen(true);
+                      }
+                    }}
+                    title="Pipeline Agent & Environment Settings"
+                  >
+                    <Settings size={13} /> <span>Settings</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`toolbar-pill-btn ${inspectorOpen && inspectorTab === 'code' ? 'active' : ''}`}
+                    onClick={() => {
+                      if (inspectorOpen && inspectorTab === 'code') {
+                        setInspectorOpen(false);
+                      } else {
+                        setInspectorTab('code');
+                        setInspectorOpen(true);
+                      }
+                    }}
+                    title="Preview Generated Jenkinsfile & XML"
+                  >
+                    <Code2 size={13} /> <span>Jenkinsfile</span>
+                  </button>
+                </div>
               </Panel>
               {showMiniMap && (
                 <MiniMap
