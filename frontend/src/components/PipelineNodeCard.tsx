@@ -1,5 +1,16 @@
 import { Handle, NodeProps, Position } from '@xyflow/react';
-import { AlertCircle, CheckCircle2, Loader2, Trash2, XCircle } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Copy,
+  Loader2,
+  Play,
+  Plus,
+  Power,
+  SkipForward,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
 import { BlockDefinition, BlockType, StageRunState } from '../types';
 import { BlockIcon } from './BlockIcon';
 
@@ -7,10 +18,19 @@ export interface PipelineFlowNodeData extends Record<string, unknown> {
   blockType: BlockType;
   label: string;
   config: Record<string, unknown>;
+  disabled?: boolean;
+  onError?: 'stop' | 'continue';
+  whenBranch?: string;
+  notes?: string;
   definition?: BlockDefinition;
   hasError?: boolean;
   stageStatus?: StageRunState['status'];
+  stageDurationMs?: number;
   onDeleteNode: (id: string) => void;
+  onDuplicateNode?: (id: string) => void;
+  onToggleDisableNode?: (id: string) => void;
+  onTestNode?: (id: string) => void;
+  onQuickAddAfter?: (id: string, clientX: number, clientY: number) => void;
 }
 
 function summarizeConfig(type: BlockType, config: Record<string, unknown>): string {
@@ -64,8 +84,52 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
     <div
       className={`flow-node-card ${selected ? 'selected' : ''} ${
         nodeData.hasError ? 'has-error' : ''
-      }`}
+      } ${nodeData.disabled ? 'is-disabled' : ''}`}
     >
+      {/* n8n-style floating quick action toolbar on hover/selection */}
+      <div className="node-quick-toolbar nodrag nopan">
+        <button
+          type="button"
+          title="Test this step"
+          onClick={(e) => {
+            e.stopPropagation();
+            nodeData.onTestNode?.(id);
+          }}
+        >
+          <Play size={11} />
+        </button>
+        <button
+          type="button"
+          title={nodeData.disabled ? 'Enable block' : 'Disable (skip) block'}
+          onClick={(e) => {
+            e.stopPropagation();
+            nodeData.onToggleDisableNode?.(id);
+          }}
+        >
+          <Power size={11} />
+        </button>
+        <button
+          type="button"
+          title="Duplicate block"
+          onClick={(e) => {
+            e.stopPropagation();
+            nodeData.onDuplicateNode?.(id);
+          }}
+        >
+          <Copy size={11} />
+        </button>
+        <button
+          type="button"
+          title="Remove block"
+          onClick={(e) => {
+            e.stopPropagation();
+            nodeData.onDeleteNode(id);
+          }}
+        >
+          <Trash2 size={11} />
+        </button>
+      </div>
+
       {!isTrigger && (
         <Handle
           type="target"
@@ -100,41 +164,59 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
           <CheckCircle2 size={14} style={{ color: '#10b981' }} />
         )}
         {nodeData.stageStatus === 'failed' && <XCircle size={14} style={{ color: '#ef4444' }} />}
-        {nodeData.hasError && !nodeData.stageStatus && (
+        {nodeData.stageStatus === 'skipped' && (
+          <SkipForward size={13} style={{ color: '#94a3b8' }} />
+        )}
+        {nodeData.hasError && !nodeData.stageStatus && !nodeData.disabled && (
           <AlertCircle size={14} style={{ color: '#ef4444' }} />
         )}
-
-        <button
-          type="button"
-          title="Remove block"
-          onClick={(e) => {
-            e.stopPropagation();
-            nodeData.onDeleteNode(id);
-          }}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: '#64748b',
-            cursor: 'pointer',
-            padding: 2,
-          }}
-        >
-          <Trash2 size={12} />
-        </button>
       </div>
 
       <div className="flow-node-body">
         <div className="flow-node-summary" title={summary}>
           {summary}
         </div>
+
+        {(nodeData.disabled ||
+          nodeData.whenBranch ||
+          nodeData.onError === 'continue' ||
+          nodeData.stageDurationMs !== undefined) && (
+          <div className="node-meta-pills">
+            {nodeData.disabled && <span className="node-pill pill-muted">Disabled</span>}
+            {nodeData.whenBranch && (
+              <span className="node-pill pill-blue">branch: {nodeData.whenBranch}</span>
+            )}
+            {nodeData.onError === 'continue' && (
+              <span className="node-pill pill-amber">continue on error</span>
+            )}
+            {nodeData.stageDurationMs !== undefined && (
+              <span className="node-pill pill-green">
+                {(nodeData.stageDurationMs / 1000).toFixed(2)}s
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {!isPost && (
-        <Handle
-          type="source"
-          position={Position.Right}
-          style={{ width: 10, height: 10, background: '#34d399', border: '2px solid #0f172a' }}
-        />
+        <>
+          <Handle
+            type="source"
+            position={Position.Right}
+            style={{ width: 10, height: 10, background: '#34d399', border: '2px solid #0f172a' }}
+          />
+          <button
+            type="button"
+            className="node-add-next-btn nodrag nopan"
+            title="Add next block"
+            onClick={(e) => {
+              e.stopPropagation();
+              nodeData.onQuickAddAfter?.(id, e.clientX, e.clientY);
+            }}
+          >
+            <Plus size={11} />
+          </button>
+        </>
       )}
     </div>
   );

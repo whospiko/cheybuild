@@ -6,7 +6,9 @@ import {
   Copy,
   Download,
   Lightbulb,
+  Play,
   Plus,
+  Power,
   Settings,
   Sliders,
   Trash2,
@@ -16,14 +18,24 @@ import {
   CompiledPipeline,
   PipelineNode,
   PipelineSettings,
+  StageRunState,
 } from '../types';
 
 interface InspectorPanelProps {
   selectedNode: PipelineNode | null;
   blockDefinition: BlockDefinition | null;
+  stageResult: StageRunState | null;
+  testingNode: boolean;
   settings: PipelineSettings;
   compiled: CompiledPipeline | null;
-  onUpdateNode: (nodeId: string, patch: { label?: string; config?: Record<string, unknown> }) => void;
+  onUpdateNode: (
+    nodeId: string,
+    patch: Partial<
+      Pick<PipelineNode, 'label' | 'config' | 'disabled' | 'onError' | 'whenBranch' | 'notes'>
+    >
+  ) => void;
+  onTestNode: (nodeId: string) => void;
+  onOpenNodeModal: (nodeId: string) => void;
   onUpdateSettings: (next: PipelineSettings) => void;
   onSelectNode: (nodeId: string) => void;
 }
@@ -31,9 +43,13 @@ interface InspectorPanelProps {
 export function InspectorPanel({
   selectedNode,
   blockDefinition,
+  stageResult,
+  testingNode,
   settings,
   compiled,
   onUpdateNode,
+  onTestNode,
+  onOpenNodeModal,
   onUpdateSettings,
   onSelectNode,
 }: InspectorPanelProps) {
@@ -202,6 +218,99 @@ export function InspectorPanel({
                     </div>
                   );
                 })}
+
+                <hr
+                  style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '14px 0' }}
+                />
+
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: 10,
+                  }}
+                >
+                  <span className="category-title" style={{ marginBottom: 0 }}>
+                    n8n-Style Flow Controls
+                  </span>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() =>
+                        onUpdateNode(selectedNode.id, { disabled: !selectedNode.disabled })
+                      }
+                      title="Skip this step without deleting it"
+                    >
+                      <Power size={11} /> {selectedNode.disabled ? 'Enable' : 'Disable'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-success"
+                      onClick={() => onTestNode(selectedNode.id)}
+                      disabled={testingNode}
+                    >
+                      <Play size={11} /> {testingNode ? 'Testing...' : 'Test Step'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="field-group">
+                  <label className="field-label">Only Run on Branch (Optional)</label>
+                  <input
+                    className="text-input w-full"
+                    placeholder="e.g. main"
+                    value={selectedNode.whenBranch ?? ''}
+                    onChange={(e) => onUpdateNode(selectedNode.id, { whenBranch: e.target.value })}
+                  />
+                  <div className="field-help">
+                    Compiles to Jenkins <code>when &#123; branch &apos;...&apos; &#125;</code>.
+                  </div>
+                </div>
+
+                <div className="field-group">
+                  <label className="field-label">On Error Behavior</label>
+                  <select
+                    className="select-input w-full"
+                    value={selectedNode.onError ?? 'stop'}
+                    onChange={(e) =>
+                      onUpdateNode(selectedNode.id, {
+                        onError: e.target.value === 'continue' ? 'continue' : 'stop',
+                      })
+                    }
+                  >
+                    <option value="stop">Stop Pipeline (Default)</option>
+                    <option value="continue">Continue Pipeline Anyway</option>
+                  </select>
+                </div>
+
+                {stageResult?.logs && (
+                  <div className="field-group">
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: 4,
+                      }}
+                    >
+                      <label className="field-label" style={{ marginBottom: 0 }}>
+                        Latest Step Output
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => onOpenNodeModal(selectedNode.id)}
+                      >
+                        Expand
+                      </button>
+                    </div>
+                    <pre className="code-preview" style={{ maxHeight: 140 }}>
+                      {stageResult.logs}
+                    </pre>
+                  </div>
+                )}
               </div>
             )}
           </>

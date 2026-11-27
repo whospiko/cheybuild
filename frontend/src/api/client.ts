@@ -100,6 +100,11 @@ export const baasApi = {
       body: JSON.stringify({ targetMode, dryRun, triggeredBy: 'studio-user' }),
     }),
 
+  testSingleNode: (pipelineId: string, nodeId: string) =>
+    apiFetch<{ run: PipelineRunRecord }>(`/pipelines/${pipelineId}/nodes/${nodeId}/test`, {
+      method: 'POST',
+    }),
+
   listPipelineRuns: (pipelineId: string) =>
     apiFetch<{ runs: PipelineRunRecord[] }>(`/pipelines/${pipelineId}/runs`),
 

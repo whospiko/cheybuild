@@ -41,6 +41,10 @@ export interface PipelineNode {
   label: string;
   position: { x: number; y: number };
   config: Record<string, unknown>;
+  disabled?: boolean;
+  onError?: 'stop' | 'continue';
+  whenBranch?: string;
+  notes?: string;
 }
 
 export interface PipelineEdge {
@@ -127,11 +131,13 @@ export type RunStatus = 'queued' | 'running' | 'success' | 'failed' | 'aborted';
 
 export interface StageRunState {
   id: string;
+  nodeId?: string;
   name: string;
   status: 'pending' | 'running' | 'success' | 'failed' | 'skipped';
   startedAt?: string;
   finishedAt?: string;
   durationMs?: number;
+  logs?: string;
 }
 
 export interface PipelineRunRecord {

@@ -25,11 +25,14 @@ import {
   Minus,
   Play,
   Plus,
+  Redo2,
   Save,
   Server,
   Trash2,
+  Undo2,
   Unlock,
   UploadCloud,
+  Wand2,
   Workflow,
 } from 'lucide-react';
 import { baasApi } from './api/client';
@@ -37,8 +40,12 @@ import { BlockPalette } from './components/BlockPalette';
 import { ImportModal } from './components/ImportModal';
 import { InspectorPanel } from './components/InspectorPanel';
 import { JenkinsModal } from './components/JenkinsModal';
+import { NodeDetailModal } from './components/NodeDetailModal';
+import { PipelineEdgeData, PipelineEdgeLine } from './components/PipelineEdgeLine';
 import { PipelineFlowNodeData, PipelineNodeCard } from './components/PipelineNodeCard';
+import { QuickAddMenu } from './components/QuickAddMenu';
 import { RunConsoleDrawer } from './components/RunConsoleDrawer';
+import { computeTidyLayout } from './utils/autoLayout';
 import {
   BlockDefinition,
   BlockType,
@@ -59,6 +66,10 @@ const nodeTypes = {
   pipelineBlock: PipelineNodeCard,
 };
 
+const edgeTypes = {
+  pipelineEdge: PipelineEdgeLine,
+};
+
 const DEFAULT_SETTINGS: PipelineSettings = {
   agent: { type: 'any' },
   environment: [],
@@ -67,13 +78,21 @@ const DEFAULT_SETTINGS: PipelineSettings = {
   cleanWorkspaceBeforeBuild: false,
 };
 
-function toFlowEdges(graphEdges: PipelineGraph['edges']): Edge[] {
+function toFlowEdges(
+  graphEdges: PipelineGraph['edges'],
+  handlers?: {
+    onInsertBetween?: PipelineEdgeData['onInsertBetween'];
+    onDeleteEdge?: PipelineEdgeData['onDeleteEdge'];
+  }
+): Edge[] {
   return graphEdges.map((e) => ({
     id: e.id,
     source: e.source,
     target: e.target,
+    type: 'pipelineEdge',
     animated: true,
     style: { stroke: '#60a5fa', strokeWidth: 2 },
+    data: handlers ?? {},
   }));
 }
 
@@ -106,9 +125,36 @@ export function App() {
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [showMiniMap, setShowMiniMap] = useState(true);
   const [canvasLocked, setCanvasLocked] = useState(false);
+  const [nodeModalId, setNodeModalId] = useState<string | null>(null);
+  const [testingNodeId, setTestingNodeId] = useState<string | null>(null);
+  const [quickAddState, setQuickAddState] = useState<
+    | {
+        mode: 'after';
+        sourceNodeId: string;
+        screenX: number;
+        screenY: number;
+        flowPosition: { x: number; y: number };
+      }
+    | {
+        mode: 'between';
+        edgeId: string;
+        sourceNodeId: string;
+        targetNodeId: string;
+        screenX: number;
+        screenY: number;
+      }
+    | null
+  >(null);
+  const connectingSourceRef = useRef<string | null>(null);
+  const [undoStack, setUndoStack] = useState<Array<{ nodes: Node<PipelineFlowNodeData>[]; edges: Edge[] }>>([]);
+  const [redoStack, setRedoStack] = useState<Array<{ nodes: Node<PipelineFlowNodeData>[]; edges: Edge[] }>>([]);
   const [activeRun, setActiveRun] = useState<PipelineRunRecord | null>(null);
   const [runHistory, setRunHistory] = useState<PipelineRunRecord[]>([]);
   const eventSourceRef = useRef<EventSource | null>(null);
+  const nodesRef = useRef(nodes);
+  const edgesRef = useRef(edges);
+  nodesRef.current = nodes;
+  edgesRef.current = edges;
 
   const blockMap = useMemo(() => new Map(blocks.map((b) => [b.type, b])), [blocks]);
 
@@ -117,18 +163,153 @@ export function App() {
     setTimeout(() => setToast(''), 2800);
   };
 
+  const pushUndo = useCallback(() => {
+    setUndoStack((prev) => [
+      ...prev.slice(-24),
+      { nodes: nodesRef.current, edges: edgesRef.current },
+    ]);
+    setRedoStack([]);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setRedoStack((r) => [...r, { nodes: nodesRef.current, edges: edgesRef.current }]);
+      setNodes(last.nodes);
+      setEdges(last.edges);
+      setDirty(true);
+      return prev.slice(0, -1);
+    });
+  }, [setEdges, setNodes]);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev[prev.length - 1];
+      setUndoStack((u) => [...u, { nodes: nodesRef.current, edges: edgesRef.current }]);
+      setNodes(next.nodes);
+      setEdges(next.edges);
+      setDirty(true);
+      return prev.slice(0, -1);
+    });
+  }, [setEdges, setNodes]);
+
   const handleDeleteNode = useCallback(
     (id: string) => {
+      pushUndo();
       setNodes((nds) => nds.filter((n) => n.id !== id));
       setEdges((eds) => eds.filter((e) => e.source !== id && e.target !== id));
       setSelectedNodeId((prev) => (prev === id ? null : prev));
+      setNodeModalId((prev) => (prev === id ? null : prev));
       setDirty(true);
     },
-    [setEdges, setNodes]
+    [pushUndo, setEdges, setNodes]
+  );
+
+  const handleDeleteEdge = useCallback(
+    (edgeId: string) => {
+      pushUndo();
+      setEdges((eds) => eds.filter((e) => e.id !== edgeId));
+      setDirty(true);
+    },
+    [pushUndo, setEdges]
+  );
+
+  const handleInsertBetweenPrompt = useCallback(
+    (edgeId: string, source: string, target: string, clientX: number, clientY: number) => {
+      setQuickAddState({
+        mode: 'between',
+        edgeId,
+        sourceNodeId: source,
+        targetNodeId: target,
+        screenX: clientX,
+        screenY: clientY,
+      });
+    },
+    []
+  );
+
+  const handleQuickAddAfterPrompt = useCallback(
+    (sourceNodeId: string, clientX: number, clientY: number) => {
+      const src = nodesRef.current.find((n) => n.id === sourceNodeId);
+      const flowPosition = src
+        ? { x: src.position.x + 290, y: src.position.y }
+        : { x: 300, y: 180 };
+      setQuickAddState({
+        mode: 'after',
+        sourceNodeId,
+        screenX: clientX,
+        screenY: clientY,
+        flowPosition,
+      });
+    },
+    []
+  );
+
+  const handleDuplicateNode = useCallback(
+    (id: string) => {
+      const src = nodesRef.current.find((n) => n.id === id);
+      if (!src) return;
+      pushUndo();
+      const newId = `blk-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const copy: Node<PipelineFlowNodeData> = {
+        ...src,
+        id: newId,
+        position: { x: src.position.x + 40, y: src.position.y + 70 },
+        selected: false,
+        data: {
+          ...src.data,
+          label: `${src.data.label} (Copy)`,
+          config: { ...src.data.config },
+          stageStatus: undefined,
+          stageDurationMs: undefined,
+        },
+      };
+      setNodes((nds) => [...nds, copy]);
+      setSelectedNodeId(newId);
+      setDirty(true);
+    },
+    [pushUndo, setNodes]
+  );
+
+  const handleToggleDisableNode = useCallback(
+    (id: string) => {
+      pushUndo();
+      setNodes((nds) =>
+        nds.map((n) =>
+          n.id === id
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  disabled: !n.data.disabled,
+                },
+              }
+            : n
+        )
+      );
+      setDirty(true);
+    },
+    [pushUndo, setNodes]
+  );
+
+  const testNodeRef = useRef<(id: string) => void>(() => {});
+
+  const makeNodeCallbacks = useCallback(
+    () => ({
+      onDeleteNode: handleDeleteNode,
+      onDuplicateNode: handleDuplicateNode,
+      onToggleDisableNode: handleToggleDisableNode,
+      onQuickAddAfter: handleQuickAddAfterPrompt,
+      onTestNode: (id: string) => testNodeRef.current(id),
+    }),
+    [handleDeleteNode, handleDuplicateNode, handleQuickAddAfterPrompt, handleToggleDisableNode]
   );
 
   const applyGraphToCanvas = useCallback(
     (graph: PipelineGraph, currentCatalog: Map<BlockType, BlockDefinition>) => {
+      const cbs = makeNodeCallbacks();
       setSettings(graph.settings ?? DEFAULT_SETTINGS);
       setNodes(
         graph.nodes.map((n) => ({
@@ -139,15 +320,26 @@ export function App() {
             blockType: n.type,
             label: n.label,
             config: n.config ?? {},
+            disabled: n.disabled,
+            onError: n.onError,
+            whenBranch: n.whenBranch,
+            notes: n.notes,
             definition: currentCatalog.get(n.type),
-            onDeleteNode: handleDeleteNode,
+            ...cbs,
           },
         }))
       );
-      setEdges(toFlowEdges(graph.edges));
+      setEdges(
+        toFlowEdges(graph.edges, {
+          onInsertBetween: handleInsertBetweenPrompt,
+          onDeleteEdge: handleDeleteEdge,
+        })
+      );
       setSelectedNodeId(graph.nodes[0]?.id ?? null);
+      setUndoStack([]);
+      setRedoStack([]);
     },
-    [handleDeleteNode, setEdges, setNodes]
+    [handleDeleteEdge, handleInsertBetweenPrompt, makeNodeCallbacks, setEdges, setNodes]
   );
 
   const buildCurrentGraph = useCallback((): PipelineGraph => {
@@ -160,6 +352,10 @@ export function App() {
         label: n.data.label,
         position: n.position,
         config: n.data.config ?? {},
+        disabled: n.data.disabled,
+        onError: n.data.onError,
+        whenBranch: n.data.whenBranch,
+        notes: n.data.notes,
       })),
       edges: edges.map((e) => ({
         id: e.id,
@@ -234,29 +430,52 @@ export function App() {
     return () => clearTimeout(timer);
   }, [nodes.length, edges, settings, activePipelineId, blockMap, buildCurrentGraph, setNodes]);
 
-  // Sync live stage statuses onto canvas nodes
+  // Sync live stage statuses & durations onto canvas nodes
   useEffect(() => {
     if (!activeRun) return;
-    const statusByName = new Map<string, StageRunState['status']>(
-      activeRun.stages.map((s) => [s.name, s.status])
-    );
+    const byNodeId = new Map<string, StageRunState>();
+    const byName = new Map<string, StageRunState>();
+    for (const s of activeRun.stages) {
+      if (s.nodeId) byNodeId.set(s.nodeId, s);
+      byName.set(s.name, s);
+    }
     setNodes((prev) => {
       let changed = false;
       const next = prev.map((n) => {
-        const nextStatus = statusByName.get(n.data.label.trim());
-        if (n.data.stageStatus === nextStatus) return n;
+        const match = byNodeId.get(n.id) ?? byName.get(n.data.label.trim());
+        const nextStatus = match?.status;
+        const nextDur = match?.durationMs;
+        if (n.data.stageStatus === nextStatus && n.data.stageDurationMs === nextDur) return n;
         changed = true;
         return {
           ...n,
           data: {
             ...n.data,
             stageStatus: nextStatus,
+            stageDurationMs: nextDur,
           },
         };
       });
       return changed ? next : prev;
     });
   }, [activeRun, setNodes]);
+
+  // Undo / Redo keyboard shortcuts (Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleRedo, handleUndo]);
 
   const handleBackToPipeline = useCallback(() => {
     if (!rfInstance) return;
@@ -360,10 +579,12 @@ export function App() {
     }
   };
 
-  const addBlockAtPosition = (type: BlockType, position: { x: number; y: number }) => {
+  const addBlockAtPosition = (type: BlockType, position: { x: number; y: number }): string | null => {
     const def = blockMap.get(type);
-    if (!def) return;
+    if (!def) return null;
+    pushUndo();
     const id = `blk-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const cbs = makeNodeCallbacks();
     const newNode: Node<PipelineFlowNodeData> = {
       id,
       type: 'pipelineBlock',
@@ -373,12 +594,13 @@ export function App() {
         label: def.title,
         config: { ...def.defaultConfig },
         definition: def,
-        onDeleteNode: handleDeleteNode,
+        ...cbs,
       },
     };
     setNodes((nds) => [...nds, newNode]);
     setSelectedNodeId(id);
     setDirty(true);
+    return id;
   };
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -394,24 +616,110 @@ export function App() {
 
   const onConnect = useCallback(
     (connection: Connection) => {
+      pushUndo();
       setEdges((eds) =>
         addEdge(
           {
             ...connection,
+            type: 'pipelineEdge',
             animated: true,
             style: { stroke: '#60a5fa', strokeWidth: 2 },
+            data: {
+              onInsertBetween: handleInsertBetweenPrompt,
+              onDeleteEdge: handleDeleteEdge,
+            },
           },
           eds
         )
       );
       setDirty(true);
     },
-    [setEdges]
+    [handleDeleteEdge, handleInsertBetweenPrompt, pushUndo, setEdges]
   );
+
+  const handleQuickAddSelect = (type: BlockType) => {
+    if (!quickAddState) return;
+    const def = blockMap.get(type);
+    if (!def) return;
+
+    if (quickAddState.mode === 'after') {
+      const newId = addBlockAtPosition(type, quickAddState.flowPosition);
+      if (newId) {
+        setEdges((eds) => [
+          ...eds,
+          {
+            id: `e-${Date.now()}`,
+            source: quickAddState.sourceNodeId,
+            target: newId,
+            type: 'pipelineEdge',
+            animated: true,
+            style: { stroke: '#60a5fa', strokeWidth: 2 },
+            data: {
+              onInsertBetween: handleInsertBetweenPrompt,
+              onDeleteEdge: handleDeleteEdge,
+            },
+          },
+        ]);
+      }
+    } else {
+      const src = nodesRef.current.find((n) => n.id === quickAddState.sourceNodeId);
+      const tgt = nodesRef.current.find((n) => n.id === quickAddState.targetNodeId);
+      const midPos =
+        src && tgt
+          ? {
+              x: Math.round((src.position.x + tgt.position.x) / 2),
+              y: Math.round((src.position.y + tgt.position.y) / 2),
+            }
+          : { x: 400, y: 180 };
+      const newId = addBlockAtPosition(type, midPos);
+      if (newId) {
+        setEdges((eds) => [
+          ...eds.filter((e) => e.id !== quickAddState.edgeId),
+          {
+            id: `e-${Date.now()}-a`,
+            source: quickAddState.sourceNodeId,
+            target: newId,
+            type: 'pipelineEdge',
+            animated: true,
+            style: { stroke: '#60a5fa', strokeWidth: 2 },
+            data: {
+              onInsertBetween: handleInsertBetweenPrompt,
+              onDeleteEdge: handleDeleteEdge,
+            },
+          },
+          {
+            id: `e-${Date.now()}-b`,
+            source: newId,
+            target: quickAddState.targetNodeId,
+            type: 'pipelineEdge',
+            animated: true,
+            style: { stroke: '#60a5fa', strokeWidth: 2 },
+            data: {
+              onInsertBetween: handleInsertBetweenPrompt,
+              onDeleteEdge: handleDeleteEdge,
+            },
+          },
+        ]);
+      }
+    }
+    setQuickAddState(null);
+  };
+
+  const handleTidyLayout = () => {
+    pushUndo();
+    setNodes((prev) => computeTidyLayout(prev, edgesRef.current));
+    setDirty(true);
+    setTimeout(() => {
+      void rfInstance?.fitView({ padding: 0.25, duration: 350 });
+    }, 40);
+    showToast('Tidied pipeline layout');
+  };
 
   const handleUpdateNode = (
     nodeId: string,
-    patch: { label?: string; config?: Record<string, unknown> }
+    patch: Partial<
+      Pick<PipelineNode, 'label' | 'config' | 'disabled' | 'onError' | 'whenBranch' | 'notes'>
+    >
   ) => {
     setNodes((nds) =>
       nds.map((n) =>
@@ -422,6 +730,10 @@ export function App() {
                 ...n.data,
                 label: patch.label ?? n.data.label,
                 config: patch.config ?? n.data.config,
+                disabled: patch.disabled ?? n.data.disabled,
+                onError: patch.onError ?? n.data.onError,
+                whenBranch: patch.whenBranch ?? n.data.whenBranch,
+                notes: patch.notes ?? n.data.notes,
               },
             }
           : n
@@ -472,6 +784,31 @@ export function App() {
     }
   };
 
+  const handleTestSingleNode = async (nodeId: string) => {
+    setTestingNodeId(nodeId);
+    try {
+      const saved =
+        dirty || !activePipelineId
+          ? await handleSavePipeline()
+          : pipelines.find((p) => p.id === activePipelineId) ?? null;
+      if (!saved) return;
+      const res = await baasApi.testSingleNode(saved.id, nodeId);
+      setActiveRun(res.run);
+      setRunHistory((prev) => [res.run, ...prev]);
+      setConsoleOpen(true);
+      if (res.run.status === 'running') {
+        subscribeToRunStream(res.run.id);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Step test failed');
+    } finally {
+      setTestingNodeId(null);
+    }
+  };
+  testNodeRef.current = (id: string) => {
+    void handleTestSingleNode(id);
+  };
+
   const handleSyncJenkins = async () => {
     const saved = dirty || !activePipelineId ? await handleSavePipeline() : pipelines.find((p) => p.id === activePipelineId) ?? null;
     if (!saved) return;
@@ -483,16 +820,34 @@ export function App() {
     }
   };
 
+  const toPipelineNode = (n: Node<PipelineFlowNodeData> | null): PipelineNode | null =>
+    n
+      ? {
+          id: n.id,
+          type: n.data.blockType,
+          label: n.data.label,
+          position: n.position,
+          config: n.data.config,
+          disabled: n.data.disabled,
+          onError: n.data.onError,
+          whenBranch: n.data.whenBranch,
+          notes: n.data.notes,
+        }
+      : null;
+
   const selectedFlowNode = nodes.find((n) => n.id === selectedNodeId) ?? null;
-  const selectedPipelineNode: PipelineNode | null = selectedFlowNode
-    ? {
-        id: selectedFlowNode.id,
-        type: selectedFlowNode.data.blockType,
-        label: selectedFlowNode.data.label,
-        position: selectedFlowNode.position,
-        config: selectedFlowNode.data.config,
-      }
-    : null;
+  const selectedPipelineNode = toPipelineNode(selectedFlowNode);
+  const modalFlowNode = nodes.find((n) => n.id === nodeModalId) ?? null;
+  const modalPipelineNode = toPipelineNode(modalFlowNode);
+
+  const findStageResultForNode = (n: PipelineNode | null): StageRunState | null => {
+    if (!n || !activeRun) return null;
+    return (
+      activeRun.stages.find((s) => s.nodeId === n.id) ??
+      activeRun.stages.find((s) => s.name === n.label.trim()) ??
+      null
+    );
+  };
 
   return (
     <div className="studio-shell">
@@ -662,6 +1017,7 @@ export function App() {
               nodes={nodes}
               edges={edges}
               nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
               minZoom={0.15}
               maxZoom={2.5}
               nodesDraggable={!canvasLocked}
@@ -678,7 +1034,34 @@ export function App() {
                 if (changes.some((c) => c.type === 'remove')) setDirty(true);
               }}
               onConnect={onConnect}
+              onConnectStart={(_e, params) => {
+                connectingSourceRef.current = params.handleType === 'source' ? params.nodeId : null;
+              }}
+              onConnectEnd={(event) => {
+                const sourceId = connectingSourceRef.current;
+                connectingSourceRef.current = null;
+                if (!sourceId || !rfInstance) return;
+                const target = event.target as HTMLElement | null;
+                if (target?.classList.contains('react-flow__pane')) {
+                  const clientEvent = 'changedTouches' in event ? event.changedTouches[0] : event;
+                  const flowPosition = rfInstance.screenToFlowPosition({
+                    x: clientEvent.clientX,
+                    y: clientEvent.clientY,
+                  });
+                  setQuickAddState({
+                    mode: 'after',
+                    sourceNodeId: sourceId,
+                    screenX: clientEvent.clientX,
+                    screenY: clientEvent.clientY,
+                    flowPosition,
+                  });
+                }
+              }}
               onNodeClick={(_e, node) => setSelectedNodeId(node.id)}
+              onNodeDoubleClick={(_e, node) => {
+                setSelectedNodeId(node.id);
+                setNodeModalId(node.id);
+              }}
               onInit={setRfInstance}
               fitView
               fitViewOptions={{ padding: 0.25 }}
@@ -718,7 +1101,33 @@ export function App() {
                   {canvasLocked ? <Lock size={13} /> : <Unlock size={13} />}
                 </ControlButton>
               </Controls>
-              <Panel position="top-right" style={{ margin: '12px 12px 0 0' }}>
+              <Panel position="top-right" style={{ margin: '12px 12px 0 0', display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm minimap-toggle-btn"
+                  onClick={handleUndo}
+                  disabled={undoStack.length === 0}
+                  title="Undo (Cmd+Z)"
+                >
+                  <Undo2 size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm minimap-toggle-btn"
+                  onClick={handleRedo}
+                  disabled={redoStack.length === 0}
+                  title="Redo (Cmd+Shift+Z)"
+                >
+                  <Redo2 size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm minimap-toggle-btn"
+                  onClick={handleTidyLayout}
+                  title="Auto-align blocks neatly (n8n Tidy Up)"
+                >
+                  <Wand2 size={12} /> Tidy Up
+                </button>
                 <button
                   type="button"
                   className="btn btn-sm minimap-toggle-btn"
@@ -779,9 +1188,13 @@ export function App() {
         <InspectorPanel
           selectedNode={selectedPipelineNode}
           blockDefinition={selectedPipelineNode ? blockMap.get(selectedPipelineNode.type) ?? null : null}
+          stageResult={findStageResultForNode(selectedPipelineNode)}
+          testingNode={Boolean(selectedPipelineNode && testingNodeId === selectedPipelineNode.id)}
           settings={settings}
           compiled={compiled}
           onUpdateNode={handleUpdateNode}
+          onTestNode={(id) => void handleTestSingleNode(id)}
+          onOpenNodeModal={(id) => setNodeModalId(id)}
           onUpdateSettings={(next) => {
             setSettings(next);
             setDirty(true);
@@ -789,6 +1202,31 @@ export function App() {
           onSelectNode={(id) => setSelectedNodeId(id)}
         />
       </div>
+
+      {quickAddState && (
+        <QuickAddMenu
+          x={quickAddState.screenX}
+          y={quickAddState.screenY}
+          title={
+            quickAddState.mode === 'between'
+              ? 'Insert Block Between Steps'
+              : 'Add Next Pipeline Block'
+          }
+          blocks={blocks}
+          onSelect={handleQuickAddSelect}
+          onClose={() => setQuickAddState(null)}
+        />
+      )}
+
+      <NodeDetailModal
+        node={modalPipelineNode}
+        definition={modalPipelineNode ? blockMap.get(modalPipelineNode.type) ?? null : null}
+        stageResult={findStageResultForNode(modalPipelineNode)}
+        testing={Boolean(modalPipelineNode && testingNodeId === modalPipelineNode.id)}
+        onUpdateNode={handleUpdateNode}
+        onTestNode={(id) => void handleTestSingleNode(id)}
+        onClose={() => setNodeModalId(null)}
+      />
 
       <JenkinsModal
         open={jenkinsModalOpen}
