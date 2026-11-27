@@ -48,6 +48,7 @@ export interface PipelineSettings {
   disableConcurrentBuilds: boolean;
   cleanWorkspaceBeforeBuild: boolean;
   parallelFailFast?: boolean;
+  deploymentEnvironments?: string[];
 }
 
 export interface PipelineNodePosition {
@@ -64,6 +65,10 @@ export interface PipelineNode {
   disabled?: boolean;
   onError?: 'stop' | 'continue';
   whenBranch?: string;
+  whenEnv?: string;
+  stageEnvironment?: EnvVarItem[];
+  credentialsId?: string;
+  credentialsVar?: string;
   notes?: string;
 }
 
@@ -215,6 +220,17 @@ export const PipelineNodeSchema = z.object({
   disabled: z.boolean().optional(),
   onError: z.enum(['stop', 'continue']).optional(),
   whenBranch: z.string().max(100).optional(),
+  whenEnv: z.string().max(60).optional(),
+  stageEnvironment: z
+    .array(
+      z.object({
+        key: z.string().min(1),
+        value: z.string(),
+      })
+    )
+    .optional(),
+  credentialsId: z.string().max(120).optional(),
+  credentialsVar: z.string().max(80).optional(),
   notes: z.string().max(500).optional(),
 });
 
@@ -245,6 +261,7 @@ export const PipelineSettingsSchema = z.object({
   disableConcurrentBuilds: z.boolean().default(true),
   cleanWorkspaceBeforeBuild: z.boolean().default(false),
   parallelFailFast: z.boolean().default(false),
+  deploymentEnvironments: z.array(z.string().min(1).max(60)).optional(),
 });
 
 export const PipelineGraphSchema = z.object({
@@ -279,6 +296,8 @@ export const TriggerRunInputSchema = z.object({
   targetMode: z.enum(['sandbox', 'jenkins']).default('sandbox'),
   triggeredBy: z.string().max(80).default('beginner-user'),
   dryRun: z.boolean().default(false),
+  branch: z.string().max(100).optional(),
+  targetEnv: z.string().max(60).optional(),
 });
 
 export const JenkinsConfigInputSchema = z.object({

@@ -63,20 +63,51 @@ function extractOrderedSteps(body: string): string[] {
 
   // Match echo '...' / "..." or sh '...' / "..." / sh '''...''' in source order
   const stepRegex =
-    /\bsh\s+'''([\s\S]*?)'''|\bsh\s+['"]([^'"]+)['"]|\becho\s+['"]([^'"]+)['"]/g;
+    /\bsh\s+'''([\s\S]*?)'''|\bsh\s+(['"])([^\n\r]*?)\2|\becho\s+(['"])([^\n\r]*?)\4/g;
   let m: RegExpExecArray | null;
   while ((m = stepRegex.exec(source)) !== null) {
     if (m[1] !== undefined) {
       cmds.push(m[1].trim());
-    } else if (m[2] !== undefined) {
-      cmds.push(m[2].trim());
     } else if (m[3] !== undefined) {
-      const escaped = m[3].replace(/"/g, '\\"');
+      cmds.push(m[3].trim());
+    } else if (m[5] !== undefined) {
+      const escaped = m[5].replace(/"/g, '\\"');
       cmds.push(`echo "${escaped}"`);
     }
   }
 
   return cmds;
+}
+
+/**
+ * Extracts key/value pairs and optional `credentials('id')` bindings inside an `environment { ... }` block.
+ */
+function parseEnvironmentEntries(envBody: string): {
+  vars: Array<{ key: string; value: string }>;
+  credentialsVar?: string;
+  credentialsId?: string;
+} {
+  const vars: Array<{ key: string; value: string }> = [];
+  let credentialsVar: string | undefined;
+  let credentialsId: string | undefined;
+
+  const lines = envBody.split(/\r?\n/);
+  for (const rawLine of lines) {
+    const clean = rawLine.replace(/\/\/.*$/, '').trim();
+    if (!clean) continue;
+    const credMatch = clean.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*credentials\s*\(\s*['"]([^'"]+)['"]\s*\)/);
+    if (credMatch) {
+      credentialsVar = credMatch[1];
+      credentialsId = credMatch[2];
+      continue;
+    }
+    const kvMatch = clean.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(['"])(.*?)\2/);
+    if (kvMatch) {
+      vars.push({ key: kvMatch[1], value: kvMatch[3] });
+    }
+  }
+
+  return { vars, credentialsVar, credentialsId };
 }
 
 /**
@@ -89,21 +120,44 @@ function inferBlockFromStageBody(
   type: PipelineNode['type'];
   config: Record<string, unknown>;
   whenBranch?: string;
+  whenEnv?: string;
+  stageEnvironment?: Array<{ key: string; value: string }>;
+  credentialsId?: string;
+  credentialsVar?: string;
   onError?: 'stop' | 'continue';
 } {
-  const whenMatch = body.match(/when\s*\{\s*branch\s+['"]([^'"]+)['"]\s*\}/);
+  const whenBlock = findNamedBlock(body, /\bwhen\s*\{/);
+  const whenSource = whenBlock ? whenBlock.body : body;
+  const whenMatch = whenSource.match(/\bbranch\s+['"]([^'"]+)['"]/);
   const whenBranch = whenMatch ? whenMatch[1] : undefined;
+  const envMatch = whenSource.match(/params\.TARGET_ENV\s*==\s*['"]([^'"]+)['"]/);
+  const whenEnv = envMatch ? envMatch[1] : undefined;
+
+  const stageEnvBlock = findNamedBlock(body, /\benvironment\s*\{/);
+  const parsedStageEnv = stageEnvBlock ? parseEnvironmentEntries(stageEnvBlock.body) : null;
+  const stageEnvironment = parsedStageEnv && parsedStageEnv.vars.length > 0 ? parsedStageEnv.vars : undefined;
+  const credentialsId = parsedStageEnv?.credentialsId;
+  const credentialsVar = parsedStageEnv?.credentialsVar;
+
   const onError: 'stop' | 'continue' | undefined = body.includes('catchError(')
     ? 'continue'
     : undefined;
+
+  const commonFields = {
+    whenBranch,
+    whenEnv,
+    stageEnvironment,
+    credentialsId,
+    credentialsVar,
+    onError,
+  };
 
   const gitSimple = body.match(/git\s+branch:\s*['"]([^'"]+)['"]\s*,\s*url:\s*['"]([^'"]+)['"]/);
   if (gitSimple) {
     return {
       type: 'git_checkout',
       config: { branch: gitSimple[1], repoUrl: gitSimple[2], shallowClone: false },
-      whenBranch,
-      onError,
+      ...commonFields,
     };
   }
 
@@ -117,8 +171,7 @@ function inferBlockFromStageBody(
         branch: branchMatch ? branchMatch[1] : 'main',
         shallowClone: body.includes('shallow: true'),
       },
-      whenBranch,
-      onError,
+      ...commonFields,
     };
   }
 
@@ -131,8 +184,7 @@ function inferBlockFromStageBody(
         message: inputMatch[1],
         okLabel: okMatch ? okMatch[1] : 'Approve',
       },
-      whenBranch,
-      onError,
+      ...commonFields,
     };
   }
 
@@ -144,8 +196,7 @@ function inferBlockFromStageBody(
         pattern: archiveMatch[1],
         allowEmpty: body.includes('allowEmptyArchive: true'),
       },
-      whenBranch,
-      onError,
+      ...commonFields,
     };
   }
 
@@ -164,31 +215,27 @@ function inferBlockFromStageBody(
       return {
         type: 'run_tests',
         config: { framework, customCommand: '', retryCount: 0 },
-        whenBranch,
-        onError,
+        ...commonFields,
       };
     }
     if (cmd === 'npm run lint' || cmd === 'ruff check .') {
       return {
         type: 'lint_code',
         config: { tool: cmd === 'ruff check .' ? 'python-ruff' : 'npm-lint', failOnError: true },
-        whenBranch,
-        onError,
+        ...commonFields,
       };
     }
     if (cmd.includes('docker build')) {
       return {
         type: 'build_docker',
         config: { imageName: 'my-app', tag: 'latest', dockerfile: 'Dockerfile', pushToRegistry: false },
-        whenBranch,
-        onError,
+        ...commonFields,
       };
     }
     return {
       type: 'run_command',
       config: { command: cmd, workingDir: '.' },
-      whenBranch,
-      onError,
+      ...commonFields,
     };
   }
 
@@ -196,16 +243,14 @@ function inferBlockFromStageBody(
     return {
       type: 'run_command',
       config: { command: steps.join('\n'), workingDir: '.' },
-      whenBranch,
-      onError,
+      ...commonFields,
     };
   }
 
   return {
     type: 'run_command',
     config: { command: `echo "Running ${name}"`, workingDir: '.' },
-    whenBranch,
-    onError,
+    ...commonFields,
   };
 }
 
@@ -269,6 +314,27 @@ export function parseJenkinsfileToGraph(jenkinsfile: string): PipelineGraph {
   nodes.push(triggerNode);
   xCursor += 380;
 
+  // Extract top-level parameters (choice for TARGET_ENV) & pipeline-level environment BEFORE stages
+  const stagesHeaderMatch = /\bstages\s*\{/.exec(jenkinsfile);
+  const preambleSource = stagesHeaderMatch
+    ? jenkinsfile.slice(0, stagesHeaderMatch.index)
+    : jenkinsfile;
+  const globalEnvBlock = findNamedBlock(preambleSource, /\benvironment\s*\{/);
+  const globalEnvironment = globalEnvBlock ? parseEnvironmentEntries(globalEnvBlock.body).vars : [];
+
+  const paramsBlock = findNamedBlock(preambleSource, /\bparameters\s*\{/);
+  let deploymentEnvironments: string[] | undefined;
+  if (paramsBlock) {
+    const choiceMatch = paramsBlock.body.match(
+      /choice\s*\([^)]*choices:\s*\[([^\]]+)\]/
+    );
+    if (choiceMatch) {
+      deploymentEnvironments = Array.from(choiceMatch[1].matchAll(/['"]([^'"]+)['"]/g)).map(
+        (m) => m[1]
+      );
+    }
+  }
+
   // Extract stages { ... } separately from post { ... }
   const stagesSection = findNamedBlock(jenkinsfile, /\bstages\s*\{/);
   const topStages = extractTopLevelStages(stagesSection ? stagesSection.body : jenkinsfile);
@@ -298,6 +364,10 @@ export function parseJenkinsfileToGraph(jenkinsfile: string): PipelineGraph {
           position: { x: xCursor, y: yCenter + yOffset },
           config: mapped.config,
           whenBranch: mapped.whenBranch,
+          whenEnv: mapped.whenEnv,
+          stageEnvironment: mapped.stageEnvironment,
+          credentialsId: mapped.credentialsId,
+          credentialsVar: mapped.credentialsVar,
           onError: mapped.onError,
         };
         nodes.push(node);
@@ -314,6 +384,10 @@ export function parseJenkinsfileToGraph(jenkinsfile: string): PipelineGraph {
         position: { x: xCursor, y: yCenter },
         config: mapped.config,
         whenBranch: mapped.whenBranch,
+        whenEnv: mapped.whenEnv,
+        stageEnvironment: mapped.stageEnvironment,
+        credentialsId: mapped.credentialsId,
+        credentialsVar: mapped.credentialsVar,
         onError: mapped.onError,
       };
       nodes.push(node);
@@ -392,11 +466,14 @@ export function parseJenkinsfileToGraph(jenkinsfile: string): PipelineGraph {
     version: '1.0',
     settings: {
       agent,
-      environment: [],
+      environment: globalEnvironment,
       timeoutMinutes,
       disableConcurrentBuilds: jenkinsfile.includes('disableConcurrentBuilds'),
-      cleanWorkspaceBeforeBuild: jenkinsfile.includes('cleanWs()'),
+      cleanWorkspaceBeforeBuild:
+        preambleSource.includes('cleanWs()') ||
+        (stagesSection?.body.includes('cleanWs()') ?? false),
       parallelFailFast,
+      deploymentEnvironments,
     },
     nodes,
     edges,

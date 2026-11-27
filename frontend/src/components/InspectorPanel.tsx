@@ -40,7 +40,19 @@ interface InspectorPanelProps {
   onUpdateNode: (
     nodeId: string,
     patch: Partial<
-      Pick<PipelineNode, 'label' | 'config' | 'disabled' | 'onError' | 'whenBranch' | 'notes'>
+      Pick<
+        PipelineNode,
+        | 'label'
+        | 'config'
+        | 'disabled'
+        | 'onError'
+        | 'whenBranch'
+        | 'whenEnv'
+        | 'stageEnvironment'
+        | 'credentialsId'
+        | 'credentialsVar'
+        | 'notes'
+      >
     >
   ) => void;
   onTestNode: (nodeId: string) => void;
@@ -309,15 +321,15 @@ export function InspectorPanel({
                   })}
                 </div>
 
-                {/* Section 2: Flow & Error Rules */}
+                {/* Section 2: Flow, Multi-Env & Error Rules */}
                 <div className="inspector-section-card">
-                  <div className="inspector-section-title">Flow &amp; Error Rules</div>
+                  <div className="inspector-section-title">Flow &amp; Multi-Env Rules</div>
 
                   <div className="field-group-lg">
                     <label className="field-label">Only Run on Git Branch (Optional)</label>
                     <input
                       className="text-input w-full input-lg"
-                      placeholder="e.g. main (blank = all branches)"
+                      placeholder="e.g. develop, release/*, main"
                       value={selectedNode.whenBranch ?? ''}
                       onChange={(e) =>
                         onUpdateNode(selectedNode.id, { whenBranch: e.target.value })
@@ -326,6 +338,118 @@ export function InspectorPanel({
                     <div className="field-help">
                       Generates Jenkins <code>when &#123; branch &apos;...&apos; &#125;</code>.
                     </div>
+                  </div>
+
+                  <div className="field-group-lg">
+                    <label className="field-label">
+                      Only Run for TARGET_ENV Parameter (Optional)
+                    </label>
+                    <input
+                      className="text-input w-full input-lg"
+                      placeholder="e.g. dev, qa, staging, prod"
+                      value={selectedNode.whenEnv ?? ''}
+                      onChange={(e) =>
+                        onUpdateNode(selectedNode.id, { whenEnv: e.target.value })
+                      }
+                    />
+                    <div className="field-help">
+                      Generates <code>when &#123; expression &#123; params.TARGET_ENV == &apos;...&apos; &#125; &#125;</code>.
+                    </div>
+                  </div>
+
+                  <div className="field-group-lg">
+                    <label className="field-label">Stage Credentials ID (Isolated Binding)</label>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        className="text-input input-lg"
+                        style={{ flex: 1 }}
+                        placeholder="DEPLOY_CREDS"
+                        value={selectedNode.credentialsVar ?? ''}
+                        onChange={(e) =>
+                          onUpdateNode(selectedNode.id, { credentialsVar: e.target.value })
+                        }
+                        title="Environment variable name"
+                      />
+                      <input
+                        className="text-input input-lg"
+                        style={{ flex: 1.4 }}
+                        placeholder="e.g. prod-server-creds"
+                        value={selectedNode.credentialsId ?? ''}
+                        onChange={(e) =>
+                          onUpdateNode(selectedNode.id, { credentialsId: e.target.value })
+                        }
+                        title="Jenkins Credentials ID"
+                      />
+                    </div>
+                    <div className="field-help">
+                      Isolates credentials per stage via <code>credentials(&apos;...&apos;)</code>.
+                    </div>
+                  </div>
+
+                  <div className="field-group-lg">
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: 6,
+                      }}
+                    >
+                      <label className="field-label" style={{ marginBottom: 0 }}>
+                        Stage Environment Overrides
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          onUpdateNode(selectedNode.id, {
+                            stageEnvironment: [
+                              ...(selectedNode.stageEnvironment ?? []),
+                              { key: 'TARGET_ENV', value: 'dev' },
+                            ],
+                          })
+                        }
+                      >
+                        <Plus size={11} /> Add
+                      </button>
+                    </div>
+                    {(selectedNode.stageEnvironment ?? []).map((env, idx) => (
+                      <div key={idx} className="env-row" style={{ marginBottom: 6 }}>
+                        <input
+                          className="text-input input-lg"
+                          placeholder="KEY"
+                          value={env.key}
+                          onChange={(e) => {
+                            const next = [...(selectedNode.stageEnvironment ?? [])];
+                            next[idx] = { ...env, key: e.target.value };
+                            onUpdateNode(selectedNode.id, { stageEnvironment: next });
+                          }}
+                        />
+                        <input
+                          className="text-input input-lg"
+                          placeholder="value"
+                          value={env.value}
+                          onChange={(e) => {
+                            const next = [...(selectedNode.stageEnvironment ?? [])];
+                            next[idx] = { ...env, value: e.target.value };
+                            onUpdateNode(selectedNode.id, { stageEnvironment: next });
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          onClick={() =>
+                            onUpdateNode(selectedNode.id, {
+                              stageEnvironment: (selectedNode.stageEnvironment ?? []).filter(
+                                (_, i) => i !== idx
+                              ),
+                            })
+                          }
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    ))}
                   </div>
 
                   <div className="field-group-lg" style={{ marginBottom: 0 }}>
@@ -501,6 +625,50 @@ export function InspectorPanel({
                 <div className="field-help">
                   Adds <code>failFast true</code> to parallel groups so one failing branch aborts sibling branches.
                 </div>
+              </div>
+            </div>
+
+            <div className="inspector-section-card">
+              <div className="inspector-section-title">
+                Multi-Environment Promotion (TARGET_ENV)
+              </div>
+              <div className="field-group-lg" style={{ marginBottom: 0 }}>
+                <label className="checkbox-row" style={{ marginBottom: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={(settings.deploymentEnvironments ?? []).length > 0}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        deploymentEnvironments: e.target.checked
+                          ? ['dev', 'qa', 'staging', 'prod']
+                          : undefined,
+                      })
+                    }
+                  />
+                  <span>Enable TARGET_ENV choice parameter dropdown</span>
+                </label>
+                {(settings.deploymentEnvironments ?? []).length > 0 && (
+                  <>
+                    <input
+                      className="text-input w-full input-lg"
+                      placeholder="dev, qa, staging, prod"
+                      value={(settings.deploymentEnvironments ?? []).join(', ')}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          ...settings,
+                          deploymentEnvironments: e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                    />
+                    <div className="field-help">
+                      Generates Jenkins <code>parameters &#123; choice(name: &apos;TARGET_ENV&apos;, ...) &#125;</code> for on-demand environment promotion.
+                    </div>
+                  </>
+                )}
               </div>
             </div>
 

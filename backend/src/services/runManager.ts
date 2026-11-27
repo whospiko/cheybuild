@@ -51,7 +51,13 @@ export class RunManager {
 
   async startRun(
     pipeline: PipelineRecord,
-    options: { targetMode: RunTargetMode; triggeredBy: string; dryRun: boolean }
+    options: {
+      targetMode: RunTargetMode;
+      triggeredBy: string;
+      dryRun: boolean;
+      branch?: string;
+      targetEnv?: string;
+    }
   ): Promise<PipelineRunRecord> {
     const compiled = compilePipelineGraph(pipeline.graph);
     if (!compiled.valid) {
@@ -81,7 +87,14 @@ export class RunManager {
     if (options.targetMode === 'jenkins') {
       void this.runOnJenkinsCore(run, pipeline, compiled.jobConfigXml, controller.signal);
     } else {
-      void this.runInLocalSandbox(run, pipeline, compiled.stagesOrder, options.dryRun, controller.signal);
+      void this.runInLocalSandbox(
+        run,
+        pipeline,
+        compiled.stagesOrder,
+        options.dryRun,
+        controller.signal,
+        { branch: options.branch, targetEnv: options.targetEnv }
+      );
     }
 
     return run;
@@ -162,7 +175,14 @@ export class RunManager {
 
     const controller = new AbortController();
     this.abortControllers.set(run.id, controller);
-    void this.runInLocalSandbox(run, isolatedPipeline, compiled.stagesOrder, false, controller.signal);
+    void this.runInLocalSandbox(
+      run,
+      isolatedPipeline,
+      compiled.stagesOrder,
+      false,
+      controller.signal,
+      { branch: targetNode.whenBranch, targetEnv: targetNode.whenEnv }
+    );
 
     return run;
   }
@@ -199,7 +219,8 @@ export class RunManager {
     pipeline: PipelineRecord,
     stagesOrder: string[][],
     dryRun: boolean,
-    signal: AbortSignal
+    signal: AbortSignal,
+    runContext?: { branch?: string; targetEnv?: string }
   ): Promise<void> {
     let logs = '';
     const startMs = Date.now();
@@ -221,7 +242,8 @@ export class RunManager {
             this.db.updateRun(run.id, { stages });
             this.publish(run.id, { type: 'stages', stages });
           },
-        }
+        },
+        runContext
       );
 
       const finalRun = this.db.updateRun(run.id, {

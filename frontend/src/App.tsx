@@ -154,6 +154,8 @@ export function App() {
   const [toast, setToast] = useState<string>('');
 
   const [targetMode, setTargetMode] = useState<RunTargetMode>('sandbox');
+  const [sandboxBranch, setSandboxBranch] = useState<string>('main');
+  const [sandboxTargetEnv, setSandboxTargetEnv] = useState<string>('');
   const [jenkinsStatus, setJenkinsStatus] = useState<JenkinsStatusResponse | null>(null);
   const [jenkinsModalOpen, setJenkinsModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -369,6 +371,7 @@ export function App() {
     (graph: PipelineGraph, currentCatalog: Map<BlockType, BlockDefinition>) => {
       const cbs = makeNodeCallbacks();
       setSettings(graph.settings ?? DEFAULT_SETTINGS);
+      setSandboxTargetEnv(graph.settings?.deploymentEnvironments?.[0] ?? '');
       const rawNodes: Node<PipelineFlowNodeData>[] = graph.nodes.map((n) => ({
         id: n.id,
         type: 'pipelineBlock',
@@ -380,6 +383,10 @@ export function App() {
           disabled: n.disabled,
           onError: n.onError,
           whenBranch: n.whenBranch,
+          whenEnv: n.whenEnv,
+          stageEnvironment: n.stageEnvironment,
+          credentialsId: n.credentialsId,
+          credentialsVar: n.credentialsVar,
           notes: n.notes,
           definition: currentCatalog.get(n.type),
           ...cbs,
@@ -425,6 +432,10 @@ export function App() {
         disabled: n.data.disabled,
         onError: n.data.onError,
         whenBranch: n.data.whenBranch,
+        whenEnv: n.data.whenEnv,
+        stageEnvironment: n.data.stageEnvironment,
+        credentialsId: n.data.credentialsId,
+        credentialsVar: n.data.credentialsVar,
         notes: n.data.notes,
       })),
       edges: edges.map((e) => ({
@@ -897,7 +908,19 @@ export function App() {
   const handleUpdateNode = (
     nodeId: string,
     patch: Partial<
-      Pick<PipelineNode, 'label' | 'config' | 'disabled' | 'onError' | 'whenBranch' | 'notes'>
+      Pick<
+        PipelineNode,
+        | 'label'
+        | 'config'
+        | 'disabled'
+        | 'onError'
+        | 'whenBranch'
+        | 'whenEnv'
+        | 'stageEnvironment'
+        | 'credentialsId'
+        | 'credentialsVar'
+        | 'notes'
+      >
     >
   ) => {
     setNodes((nds) =>
@@ -912,6 +935,10 @@ export function App() {
                 disabled: patch.disabled ?? n.data.disabled,
                 onError: patch.onError ?? n.data.onError,
                 whenBranch: patch.whenBranch ?? n.data.whenBranch,
+                whenEnv: patch.whenEnv ?? n.data.whenEnv,
+                stageEnvironment: patch.stageEnvironment ?? n.data.stageEnvironment,
+                credentialsId: patch.credentialsId ?? n.data.credentialsId,
+                credentialsVar: patch.credentialsVar ?? n.data.credentialsVar,
                 notes: patch.notes ?? n.data.notes,
               },
             }
@@ -953,7 +980,11 @@ export function App() {
     const saved = dirty || !activePipelineId ? await handleSavePipeline() : pipelines.find((p) => p.id === activePipelineId) ?? null;
     if (!saved) return;
     try {
-      const res = await baasApi.startRun(saved.id, targetMode, false);
+      const deployChoices = settings.deploymentEnvironments ?? [];
+      const res = await baasApi.startRun(saved.id, targetMode, false, {
+        branch: hasBranchRules ? sandboxBranch : undefined,
+        targetEnv: deployChoices.length > 0 ? sandboxTargetEnv || deployChoices[0] : undefined,
+      });
       setActiveRun(res.run);
       setRunHistory((prev) => [res.run, ...prev]);
       setConsoleOpen(true);
@@ -1010,9 +1041,27 @@ export function App() {
           disabled: n.data.disabled,
           onError: n.data.onError,
           whenBranch: n.data.whenBranch,
+          whenEnv: n.data.whenEnv,
+          stageEnvironment: n.data.stageEnvironment,
+          credentialsId: n.data.credentialsId,
+          credentialsVar: n.data.credentialsVar,
           notes: n.data.notes,
         }
       : null;
+
+  const hasBranchRules = useMemo(
+    () => nodes.some((n) => Boolean(n.data.whenBranch?.trim())),
+    [nodes]
+  );
+  const deployEnvChoices = settings.deploymentEnvironments ?? [];
+  const sandboxBranchOptions = useMemo(() => {
+    const set = new Set<string>(['main', 'develop', 'release/1.0']);
+    for (const n of nodes) {
+      const b = n.data.whenBranch?.trim();
+      if (b) set.add(b.includes('*') ? b.replace('*', '1.0') : b);
+    }
+    return Array.from(set);
+  }, [nodes]);
 
   const selectedFlowNode = nodes.find((n) => n.id === selectedNodeId) ?? null;
   const selectedPipelineNode = toPipelineNode(selectedFlowNode);
@@ -1119,6 +1168,36 @@ export function App() {
             <button type="button" className="btn btn-sm" onClick={handleSyncJenkins}>
               <UploadCloud size={13} /> Sync Job
             </button>
+          )}
+
+          {targetMode === 'sandbox' && hasBranchRules && (
+            <select
+              className="select-input"
+              value={sandboxBranch}
+              onChange={(e) => setSandboxBranch(e.target.value)}
+              title="Simulated Git branch for when { branch } rules"
+            >
+              {sandboxBranchOptions.map((b) => (
+                <option key={b} value={b}>
+                  branch: {b}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {targetMode === 'sandbox' && deployEnvChoices.length > 0 && (
+            <select
+              className="select-input"
+              value={sandboxTargetEnv || deployEnvChoices[0]}
+              onChange={(e) => setSandboxTargetEnv(e.target.value)}
+              title="TARGET_ENV parameter for multi-environment promotion"
+            >
+              {deployEnvChoices.map((envName) => (
+                <option key={envName} value={envName}>
+                  env: {envName}
+                </option>
+              ))}
+            </select>
           )}
 
           <select

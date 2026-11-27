@@ -34,6 +34,7 @@ export interface PipelineSettings {
   disableConcurrentBuilds: boolean;
   cleanWorkspaceBeforeBuild: boolean;
   parallelFailFast?: boolean;
+  deploymentEnvironments?: string[];
 }
 
 export interface PipelineNode {
@@ -45,6 +46,10 @@ export interface PipelineNode {
   disabled?: boolean;
   onError?: 'stop' | 'continue';
   whenBranch?: string;
+  whenEnv?: string;
+  stageEnvironment?: Array<{ key: string; value: string }>;
+  credentialsId?: string;
+  credentialsVar?: string;
   notes?: string;
 }
 

@@ -94,10 +94,21 @@ export const baasApi = {
       body: JSON.stringify({ jenkinsfile }),
     }),
 
-  startRun: (pipelineId: string, targetMode: RunTargetMode, dryRun = false) =>
+  startRun: (
+    pipelineId: string,
+    targetMode: RunTargetMode,
+    dryRun = false,
+    runContext?: { branch?: string; targetEnv?: string }
+  ) =>
     apiFetch<{ run: PipelineRunRecord }>(`/pipelines/${pipelineId}/runs`, {
       method: 'POST',
-      body: JSON.stringify({ targetMode, dryRun, triggeredBy: 'studio-user' }),
+      body: JSON.stringify({
+        targetMode,
+        dryRun,
+        triggeredBy: 'studio-user',
+        branch: runContext?.branch,
+        targetEnv: runContext?.targetEnv,
+      }),
     }),
 
   testSingleNode: (pipelineId: string, nodeId: string) =>

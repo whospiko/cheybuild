@@ -473,6 +473,20 @@ export function compilePipelineGraph(graph: PipelineGraph): CompiledPipeline {
     lines.push('    }');
   }
 
+  // Parameters block (for Parameterized Multi-Environment promotion pipelines)
+  const deployEnvs = (graph.settings.deploymentEnvironments ?? [])
+    .map((e) => e.trim())
+    .filter((e) => e.length > 0);
+  if (deployEnvs.length > 0) {
+    const quotedChoices = deployEnvs.map((e) => `'${escapeGroovySingle(e)}'`).join(', ');
+    lines.push('');
+    lines.push('    parameters {');
+    lines.push(
+      `        choice(name: 'TARGET_ENV', choices: [${quotedChoices}], description: 'Target deployment environment')`
+    );
+    lines.push('    }');
+  }
+
   // Environment block
   const validEnv = (graph.settings.environment ?? []).filter((e) => e.key.trim().length > 0);
   if (validEnv.length > 0) {
@@ -499,12 +513,39 @@ export function compilePipelineGraph(graph: PipelineGraph): CompiledPipeline {
 
   const renderSingleStage = (node: PipelineNode, stageName: string, indent: string) => {
     lines.push(`${indent}stage('${escapeGroovySingle(stageName)}') {`);
+    const branchRule = node.whenBranch?.trim();
+    const envRule = node.whenEnv?.trim();
     if (node.disabled) {
-      lines.push(`${indent}    // Disabled in Drag & Drop Studio`);
+      lines.push(`${indent}    // Disabled in CheyBuild Studio`);
       lines.push(`${indent}    when { expression { return false } }`);
-    } else if (node.whenBranch && node.whenBranch.trim()) {
-      lines.push(`${indent}    when { branch '${escapeGroovySingle(node.whenBranch.trim())}' }`);
+    } else if (branchRule && envRule) {
+      lines.push(`${indent}    when {`);
+      lines.push(`${indent}        allOf {`);
+      lines.push(`${indent}            branch '${escapeGroovySingle(branchRule)}'`);
+      lines.push(`${indent}            expression { params.TARGET_ENV == '${escapeGroovySingle(envRule)}' }`);
+      lines.push(`${indent}        }`);
+      lines.push(`${indent}    }`);
+    } else if (branchRule) {
+      lines.push(`${indent}    when { branch '${escapeGroovySingle(branchRule)}' }`);
+    } else if (envRule) {
+      lines.push(`${indent}    when { expression { params.TARGET_ENV == '${escapeGroovySingle(envRule)}' } }`);
     }
+
+    const stageEnvItems = (node.stageEnvironment ?? []).filter((e) => e.key.trim().length > 0);
+    const credId = node.credentialsId?.trim();
+    const credVar = (node.credentialsVar?.trim() || 'DEPLOY_CREDS').replace(/[^A-Za-z0-9_]/g, '_') || 'DEPLOY_CREDS';
+    if (stageEnvItems.length > 0 || credId) {
+      lines.push(`${indent}    environment {`);
+      for (const env of stageEnvItems) {
+        const cleanKey = env.key.trim().replace(/[^A-Za-z0-9_]/g, '_');
+        lines.push(`${indent}        ${cleanKey} = '${escapeGroovySingle(env.value)}'`);
+      }
+      if (credId) {
+        lines.push(`${indent}        ${credVar} = credentials('${escapeGroovySingle(credId)}')`);
+      }
+      lines.push(`${indent}    }`);
+    }
+
     lines.push(`${indent}    steps {`);
     if (node.onError === 'continue') {
       lines.push(`${indent}        catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {`);

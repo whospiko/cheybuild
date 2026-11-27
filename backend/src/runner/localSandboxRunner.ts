@@ -120,6 +120,13 @@ function runShellCommand(
   });
 }
 
+function matchesBranchPattern(actualBranch: string, pattern: string): boolean {
+  const trimmed = pattern.trim();
+  if (!trimmed) return true;
+  const escaped = trimmed.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  return new RegExp(`^${escaped}$`).test(actualBranch);
+}
+
 /**
  * Executes a compiled visual pipeline graph locally in an isolated temporary
  * workspace so beginners can test pipelines instantly even before connecting Jenkins Core.
@@ -130,7 +137,8 @@ export async function executeLocalSandbox(
   stagesOrder: string[][],
   dryRun: boolean,
   signal: AbortSignal,
-  callbacks: SandboxExecutionCallbacks
+  callbacks: SandboxExecutionCallbacks,
+  runContext?: { branch?: string; targetEnv?: string }
 ): Promise<{ status: 'success' | 'failed' | 'aborted'; stages: StageRunState[] }> {
   const workspaceDir = path.join(os.tmpdir(), 'jdd-sandbox', runId);
   await fs.mkdir(workspaceDir, { recursive: true });
@@ -163,17 +171,25 @@ export async function executeLocalSandbox(
   const stateByName = new Map(stageStates.map((s) => [s.name, s]));
   callbacks.onStagesUpdate([...stageStates]);
 
+  const activeBranch = runContext?.branch?.trim() || 'main';
+  const activeTargetEnv =
+    runContext?.targetEnv?.trim() || graph.settings.deploymentEnvironments?.[0]?.trim() || '';
+
   const envMap: Record<string, string> = {};
   for (const e of graph.settings.environment ?? []) {
     if (e.key.trim()) envMap[e.key.trim()] = e.value;
   }
   envMap.WORKSPACE = workspaceDir;
   envMap.BUILD_NUMBER = '1';
+  envMap.BRANCH_NAME = activeBranch;
+  if (activeTargetEnv) envMap.TARGET_ENV = activeTargetEnv;
 
   callbacks.onLog(
     `[CheyBuild Sandbox] Workspace: ${workspaceDir}\n` +
       `[CheyBuild Sandbox] Agent: ${graph.settings.agent.type}` +
       (graph.settings.agent.dockerImage ? ` (${graph.settings.agent.dockerImage})` : '') +
+      ` · Branch: ${activeBranch}` +
+      (activeTargetEnv ? ` · TARGET_ENV: ${activeTargetEnv}` : '') +
       `\n\n`
   );
 
@@ -250,15 +266,51 @@ export async function executeLocalSandbox(
               return;
             }
 
+            if (node.whenBranch?.trim() && !matchesBranchPattern(activeBranch, node.whenBranch)) {
+              state.status = 'skipped';
+              const skipMsg = `[Skipped] "${state.name}" requires branch '${node.whenBranch}' (current: '${activeBranch}').\n`;
+              state.logs = skipMsg;
+              callbacks.onLog(`\n--- Stage: ${state.name} ---\n${skipMsg}`);
+              callbacks.onStagesUpdate([...stageStates]);
+              return;
+            }
+
+            if (node.whenEnv?.trim() && activeTargetEnv !== node.whenEnv.trim()) {
+              state.status = 'skipped';
+              const skipMsg = `[Skipped] "${state.name}" requires TARGET_ENV == '${node.whenEnv}' (current: '${activeTargetEnv || 'unset'}').\n`;
+              state.logs = skipMsg;
+              callbacks.onLog(`\n--- Stage: ${state.name} ---\n${skipMsg}`);
+              callbacks.onStagesUpdate([...stageStates]);
+              return;
+            }
+
             const appendStageLog = (text: string) => {
               state.logs = (state.logs ?? '') + text;
               callbacks.onLog(text);
             };
 
+            const stageEnv: Record<string, string> = { ...envMap };
+            for (const item of node.stageEnvironment ?? []) {
+              if (item.key.trim()) {
+                stageEnv[item.key.trim()] = item.value;
+              }
+            }
+            if (node.credentialsId?.trim()) {
+              const credVar =
+                (node.credentialsVar?.trim() || 'DEPLOY_CREDS').replace(/[^A-Za-z0-9_]/g, '_') ||
+                'DEPLOY_CREDS';
+              stageEnv[credVar] = `***sandbox-credential(${node.credentialsId.trim()})***`;
+            }
+
             state.status = 'running';
             state.startedAt = new Date().toISOString();
             callbacks.onStagesUpdate([...stageStates]);
             callbacks.onLog(`\n--- Stage: ${state.name} ---\n`);
+            if (node.credentialsId?.trim()) {
+              appendStageLog(
+                `[credentials] Bound '${node.credentialsId.trim()}' to ${node.credentialsVar?.trim() || 'DEPLOY_CREDS'} (masked)\n`
+              );
+            }
 
             const startMs = Date.now();
             const action = resolveSandboxAction(node, dryRun);
@@ -282,7 +334,7 @@ export async function executeLocalSandbox(
               const exitCode = await runShellCommand(
                 action.cmd,
                 targetCwd,
-                envMap,
+                stageEnv,
                 waveAbort.signal,
                 (out) => appendStageLog(out)
               );

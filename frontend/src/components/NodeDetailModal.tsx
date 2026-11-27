@@ -10,7 +10,19 @@ interface NodeDetailModalProps {
   onUpdateNode: (
     nodeId: string,
     patch: Partial<
-      Pick<PipelineNode, 'label' | 'config' | 'disabled' | 'onError' | 'whenBranch' | 'notes'>
+      Pick<
+        PipelineNode,
+        | 'label'
+        | 'config'
+        | 'disabled'
+        | 'onError'
+        | 'whenBranch'
+        | 'whenEnv'
+        | 'stageEnvironment'
+        | 'credentialsId'
+        | 'credentialsVar'
+        | 'notes'
+      >
     >
   ) => void;
   onTestNode: (nodeId: string) => void;
@@ -167,9 +179,29 @@ export function NodeDetailModal({
               <label className="field-label">Only Run on Git Branch (Optional)</label>
               <input
                 className="text-input w-full"
-                placeholder="e.g. main (leave empty to run on all branches)"
+                placeholder="e.g. develop, release/*, main"
                 value={node.whenBranch ?? ''}
                 onChange={(e) => onUpdateNode(node.id, { whenBranch: e.target.value })}
+              />
+            </div>
+
+            <div className="field-group">
+              <label className="field-label">Only Run for TARGET_ENV Parameter (Optional)</label>
+              <input
+                className="text-input w-full"
+                placeholder="e.g. dev, qa, staging, prod"
+                value={node.whenEnv ?? ''}
+                onChange={(e) => onUpdateNode(node.id, { whenEnv: e.target.value })}
+              />
+            </div>
+
+            <div className="field-group">
+              <label className="field-label">Stage Credentials ID (Isolated)</label>
+              <input
+                className="text-input w-full"
+                placeholder="e.g. prod-server-creds"
+                value={node.credentialsId ?? ''}
+                onChange={(e) => onUpdateNode(node.id, { credentialsId: e.target.value })}
               />
             </div>
 

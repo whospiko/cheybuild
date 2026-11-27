@@ -21,6 +21,10 @@ export interface PipelineFlowNodeData extends Record<string, unknown> {
   disabled?: boolean;
   onError?: 'stop' | 'continue';
   whenBranch?: string;
+  whenEnv?: string;
+  stageEnvironment?: Array<{ key: string; value: string }>;
+  credentialsId?: string;
+  credentialsVar?: string;
   notes?: string;
   definition?: BlockDefinition;
   hasError?: boolean;
@@ -182,12 +186,26 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
 
         {(nodeData.disabled ||
           nodeData.whenBranch ||
+          nodeData.whenEnv ||
+          nodeData.credentialsId ||
+          (nodeData.stageEnvironment && nodeData.stageEnvironment.length > 0) ||
           nodeData.onError === 'continue' ||
           nodeData.stageDurationMs !== undefined) && (
           <div className="node-meta-pills">
             {nodeData.disabled && <span className="node-pill pill-muted">Disabled</span>}
             {nodeData.whenBranch && (
               <span className="node-pill pill-blue">branch: {nodeData.whenBranch}</span>
+            )}
+            {nodeData.whenEnv && (
+              <span className="node-pill pill-blue">env: {nodeData.whenEnv}</span>
+            )}
+            {nodeData.credentialsId && (
+              <span className="node-pill pill-amber">creds: {nodeData.credentialsId}</span>
+            )}
+            {nodeData.stageEnvironment && nodeData.stageEnvironment.length > 0 && (
+              <span className="node-pill pill-muted">
+                {nodeData.stageEnvironment[0].key}={nodeData.stageEnvironment[0].value}
+              </span>
             )}
             {nodeData.onError === 'continue' && (
               <span className="node-pill pill-amber">continue on error</span>
