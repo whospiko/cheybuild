@@ -409,7 +409,7 @@ export function App() {
         if (!s || !t) return false;
         const dx = t.position.x - s.position.x;
         const dy = Math.abs(t.position.y - s.position.y);
-        return dy < 90 && dx > 0 && dx < 330;
+        return dy < 90 && dx > 0 && dx < 210;
       });
 
       setNodes(hasCrampedWire ? computeTidyLayout(rawNodes, flowEdges) : rawNodes);
@@ -1351,7 +1351,7 @@ export function App() {
                 const selected = nodes.find((n) => n.id === selectedNodeId);
                 if (selected && selected.data.blockType !== 'post_action') {
                   const newId = addBlockAtPosition(type, {
-                    x: selected.position.x + 375,
+                    x: selected.position.x + 280,
                     y: selected.position.y,
                   });
                   if (newId) {

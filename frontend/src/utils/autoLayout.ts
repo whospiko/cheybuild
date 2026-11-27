@@ -50,9 +50,9 @@ export function computeTidyLayout(
   const leftovers = nodes.filter((n) => !placed.has(n.id));
   if (leftovers.length > 0) waves.push(leftovers);
 
-  const COL_GAP = 375;
-  const ROW_GAP = 150;
-  const START_X = 60;
+  const COL_GAP = 280;
+  const ROW_GAP = 165;
+  const START_X = 80;
   const CENTER_Y = 200;
 
   const newPositions = new Map<string, { x: number; y: number }>();

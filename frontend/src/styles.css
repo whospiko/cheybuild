@@ -1074,22 +1074,36 @@ textarea {
   color: var(--destructive);
 }
 
-/* React Flow Custom Node */
+/* React Flow Custom Node (n8n Icon-First Minimal Tile) */
 .flow-node-card {
   position: relative;
-  width: 264px;
+  width: 102px;
+  height: 92px;
   background: var(--card);
   color: var(--card-foreground);
   border: 1.5px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 16px;
   box-shadow: var(--shadow-lg);
   overflow: visible;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+
+.flow-node-card.is-trigger {
+  border-top-left-radius: 38px;
+  border-bottom-left-radius: 38px;
+}
+
+.flow-node-card:hover {
+  border-color: color-mix(in oklch, var(--ring) 70%, var(--border));
 }
 
 .flow-node-card.selected {
   border-color: var(--ring);
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 25%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 28%, transparent), var(--shadow-lg);
 }
 
 .flow-node-card.has-error {
@@ -1097,38 +1111,114 @@ textarea {
 }
 
 .flow-node-card.is-disabled {
-  opacity: 0.52;
+  opacity: 0.48;
   border-style: dashed;
 }
 
-.flow-node-header {
+.n8n-hero-icon-wrap {
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  border: 1px solid transparent;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
+  justify-content: center;
+  transition: transform 0.15s ease;
+}
+
+.flow-node-card:hover .n8n-hero-icon-wrap {
+  transform: scale(1.05);
+}
+
+.n8n-corner-badge {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.n8n-corner-tl {
+  top: 8px;
+  left: 11px;
+  color: var(--chart-3);
+}
+
+.n8n-corner-tr {
+  top: 7px;
+  right: 8px;
+}
+
+.n8n-micro-badges {
+  position: absolute;
+  bottom: 6px;
+  right: 7px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.n8n-micro-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: var(--muted);
-  border-radius: calc(var(--radius) - 2px) calc(var(--radius) - 2px) 0 0;
-}
-
-.flow-node-body {
-  padding: 8px 10px;
-  font-size: 11px;
   color: var(--muted-foreground);
+  border: 1px solid var(--border);
 }
 
-.flow-node-summary {
+.n8n-micro-blue {
+  color: var(--primary);
+  background: color-mix(in oklch, var(--primary) 16%, var(--card));
+  border-color: color-mix(in oklch, var(--primary) 35%, transparent);
+}
+
+.n8n-micro-amber {
+  color: var(--chart-3);
+  background: color-mix(in oklch, var(--chart-3) 16%, var(--card));
+  border-color: color-mix(in oklch, var(--chart-3) 35%, transparent);
+}
+
+.n8n-micro-time {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in oklch, var(--chart-4) 18%, var(--card));
+  color: var(--chart-4);
+}
+
+.n8n-node-caption {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 176px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.n8n-node-title {
+  font-weight: 600;
+  font-size: 12.5px;
+  line-height: 1.25;
+  color: var(--foreground);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--foreground);
-  font-family: var(--font-mono);
+}
+
+.n8n-node-sub {
   font-size: 10.5px;
-  background: var(--background);
-  border: 1px solid var(--border);
-  padding: 4px 6px;
-  border-radius: calc(var(--radius) - 5px);
-  margin-top: 4px;
+  line-height: 1.2;
+  color: var(--muted-foreground);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Inspector Forms */
@@ -1338,8 +1428,9 @@ textarea {
 /* n8n-style Node Quick Toolbar & Output Add Button */
 .node-quick-toolbar {
   position: absolute;
-  top: -28px;
-  right: 4px;
+  top: -30px;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 2px;
