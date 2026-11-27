@@ -42,10 +42,17 @@ function summarizeConfig(type: BlockType, config: Record<string, unknown>): stri
   switch (type) {
     case 'trigger_manual':
       return s('description', 'Click Run to start');
-    case 'trigger_git_poll':
-      return `poll: ${s('interval', 'H/5 * * * *')}`;
+    case 'trigger_git_poll': {
+      const bp = s('branchPattern', '').trim();
+      const iv = s('interval', 'H/5 * * * *');
+      return bp ? `${bp} · poll: ${iv}` : `poll: ${iv}`;
+    }
     case 'trigger_cron':
       return `cron: ${s('cron', 'H 2 * * *')}`;
+    case 'trigger_multibranch': {
+      const br = s('branchIncludes', '*').trim() || '*';
+      return `${br} ← ${s('repoUrl', 'SCM repo')}`;
+    }
     case 'git_checkout':
       return `${s('branch', 'main')} ← ${s('repoUrl', 'repo')}`;
     case 'install_deps':
@@ -80,6 +87,16 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
   const def = nodeData.definition;
   const color = def?.color ?? 'var(--primary)';
   const summary = summarizeConfig(nodeData.blockType, nodeData.config ?? {});
+  const triggerBranchLabel =
+    nodeData.blockType === 'trigger_git_poll'
+      ? typeof nodeData.config?.branchPattern === 'string'
+        ? nodeData.config.branchPattern.trim()
+        : ''
+      : nodeData.blockType === 'trigger_multibranch'
+        ? typeof nodeData.config?.branchIncludes === 'string'
+          ? nodeData.config.branchIncludes.trim()
+          : ''
+        : '';
 
   const isTrigger = nodeData.blockType.startsWith('trigger_');
   const isPost = nodeData.blockType === 'post_action';
@@ -186,6 +203,7 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
 
         {(nodeData.disabled ||
           nodeData.whenBranch ||
+          (triggerBranchLabel && triggerBranchLabel !== '*') ||
           nodeData.whenEnv ||
           nodeData.credentialsId ||
           (nodeData.stageEnvironment && nodeData.stageEnvironment.length > 0) ||
@@ -193,6 +211,9 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
           nodeData.stageDurationMs !== undefined) && (
           <div className="node-meta-pills">
             {nodeData.disabled && <span className="node-pill pill-muted">Disabled</span>}
+            {triggerBranchLabel && triggerBranchLabel !== '*' && (
+              <span className="node-pill pill-blue">branches: {triggerBranchLabel}</span>
+            )}
             {nodeData.whenBranch && (
               <span className="node-pill pill-blue">branch: {nodeData.whenBranch}</span>
             )}

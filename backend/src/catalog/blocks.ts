@@ -36,6 +36,7 @@ export const BLOCK_CATALOG: BlockDefinition[] = [
     color: '#6366f1',
     defaultConfig: {
       interval: 'H/5 * * * *',
+      branchPattern: '',
     },
     fields: [
       {
@@ -50,6 +51,77 @@ export const BLOCK_CATALOG: BlockDefinition[] = [
           { label: 'Every hour (H * * * *)', value: 'H * * * *' },
           { label: 'Once a day (@daily)', value: '@daily' },
         ],
+      },
+      {
+        key: 'branchPattern',
+        label: 'Branch Filter (Optional)',
+        type: 'text',
+        placeholder: 'e.g. develop, release/*, main (blank = all branches)',
+        helpText:
+          'When set, downstream stages connected from this trigger automatically inherit this branch rule.',
+      },
+    ],
+  },
+  {
+    type: 'trigger_multibranch',
+    category: 'trigger',
+    title: 'Multibranch Pipeline',
+    shortDescription:
+      'Creates a set of Pipeline projects according to detected branches in one SCM repository.',
+    beginnerTip:
+      'Scan one repo for matching branches (e.g. develop, release/*, main) or drop multiple triggers on the canvas to wire separate per-branch tracks!',
+    icon: 'GitFork',
+    color: '#6366f1',
+    defaultConfig: {
+      repoUrl: 'https://github.com/cheybuild/cheybuild.git',
+      branchIncludes: '*',
+      scanInterval: 'H/5 * * * *',
+      scriptPath: 'Jenkinsfile',
+      orphanedDays: 7,
+    },
+    fields: [
+      {
+        key: 'repoUrl',
+        label: 'SCM Repository URL',
+        type: 'text',
+        placeholder: 'https://github.com/cheybuild/cheybuild.git',
+        helpText: 'Git repository Jenkins scans for branches containing a Jenkinsfile.',
+        required: true,
+      },
+      {
+        key: 'branchIncludes',
+        label: 'Branch Filter / Pattern',
+        type: 'text',
+        placeholder: '* or main develop release/*',
+        helpText:
+          'Space-separated patterns (* = all branches). A single pattern (e.g. develop) is inherited by stages wired from this block.',
+        required: true,
+      },
+      {
+        key: 'scanInterval',
+        label: 'Branch Scan Frequency',
+        type: 'select',
+        helpText: 'How often Jenkins indexes the repo for new/deleted branches.',
+        options: [
+          { label: 'Every 5 minutes (H/5 * * * *)', value: 'H/5 * * * *' },
+          { label: 'Every 15 minutes (H/15 * * * *)', value: 'H/15 * * * *' },
+          { label: 'Every hour (H * * * *)', value: 'H * * * *' },
+          { label: 'Once a day (@daily)', value: '@daily' },
+        ],
+      },
+      {
+        key: 'scriptPath',
+        label: 'Jenkinsfile Script Path',
+        type: 'text',
+        placeholder: 'Jenkinsfile',
+        helpText: 'Path inside each branch to the Declarative Jenkinsfile.',
+      },
+      {
+        key: 'orphanedDays',
+        label: 'Prune Deleted Branches (Days)',
+        type: 'number',
+        placeholder: '7',
+        helpText: 'How many days to keep old branch job history after deletion.',
       },
     ],
   },

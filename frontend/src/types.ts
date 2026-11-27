@@ -11,6 +11,7 @@ export type BlockType =
   | 'trigger_manual'
   | 'trigger_git_poll'
   | 'trigger_cron'
+  | 'trigger_multibranch'
   | 'git_checkout'
   | 'install_deps'
   | 'run_command'

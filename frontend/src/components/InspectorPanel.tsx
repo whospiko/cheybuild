@@ -759,7 +759,9 @@ export function InspectorPanel({
                 className={`btn btn-sm ${codeView === 'xml' ? 'btn-primary' : ''}`}
                 onClick={() => setCodeView('xml')}
               >
-                WorkflowJob XML
+                {compiled?.jobConfigXml.includes('WorkflowMultiBranchProject')
+                  ? 'Multibranch XML'
+                  : 'WorkflowJob XML'}
               </button>
               <div style={{ flex: 1 }} />
               <button type="button" className="btn btn-sm" onClick={handleCopy}>

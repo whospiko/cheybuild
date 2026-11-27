@@ -1049,16 +1049,32 @@ export function App() {
         }
       : null;
 
+  const extractNodeBranches = (n: Node<PipelineFlowNodeData>): string[] => {
+    const out: string[] = [];
+    if (n.data.whenBranch?.trim()) out.push(n.data.whenBranch.trim());
+    if (n.data.blockType === 'trigger_git_poll') {
+      const bp = typeof n.data.config?.branchPattern === 'string' ? n.data.config.branchPattern.trim() : '';
+      if (bp) out.push(bp);
+    } else if (n.data.blockType === 'trigger_multibranch') {
+      const inc = typeof n.data.config?.branchIncludes === 'string' ? n.data.config.branchIncludes.trim() : '';
+      if (inc && inc !== '*') {
+        out.push(...inc.split(/[\s,]+/).filter(Boolean));
+      }
+    }
+    return out;
+  };
+
   const hasBranchRules = useMemo(
-    () => nodes.some((n) => Boolean(n.data.whenBranch?.trim())),
+    () => nodes.some((n) => extractNodeBranches(n).length > 0),
     [nodes]
   );
   const deployEnvChoices = settings.deploymentEnvironments ?? [];
   const sandboxBranchOptions = useMemo(() => {
     const set = new Set<string>(['main', 'develop', 'release/1.0']);
     for (const n of nodes) {
-      const b = n.data.whenBranch?.trim();
-      if (b) set.add(b.includes('*') ? b.replace('*', '1.0') : b);
+      for (const b of extractNodeBranches(n)) {
+        set.add(b.includes('*') ? b.replace('*', '1.0') : b);
+      }
     }
     return Array.from(set);
   }, [nodes]);

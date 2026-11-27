@@ -7,6 +7,7 @@ import {
   FlaskConical,
   GitBranch,
   GitCommitHorizontal,
+  GitFork,
   Package,
   Play,
   ShieldCheck,
@@ -25,6 +26,8 @@ export function BlockIcon({ name, size = 15 }: { name: string; size?: number }) 
       return <Clock size={size} />;
     case 'GitBranch':
       return <GitBranch size={size} />;
+    case 'GitFork':
+      return <GitFork size={size} />;
     case 'Package':
       return <Package size={size} />;
     case 'Sparkles':

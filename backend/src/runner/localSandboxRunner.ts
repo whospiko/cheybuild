@@ -2,9 +2,15 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { computeEffectiveStageBranches } from '../compiler/jenkinsfileCompiler.js';
 import { PipelineGraph, PipelineNode, StageRunState } from '../types/pipeline.js';
 
-const TRIGGER_TYPES = new Set(['trigger_manual', 'trigger_git_poll', 'trigger_cron']);
+const TRIGGER_TYPES = new Set([
+  'trigger_manual',
+  'trigger_git_poll',
+  'trigger_cron',
+  'trigger_multibranch',
+]);
 const POST_TYPES = new Set(['post_action']);
 
 export interface SandboxExecutionCallbacks {
@@ -145,6 +151,7 @@ export async function executeLocalSandbox(
 
   const stageNodes = graph.nodes.filter((n) => !TRIGGER_TYPES.has(n.type) && !POST_TYPES.has(n.type));
   const postNodes = graph.nodes.filter((n) => POST_TYPES.has(n.type));
+  const effectiveBranchesMap = computeEffectiveStageBranches(graph.nodes, graph.edges);
 
   // Build ordered waves matching stagesOrder
   const nodeQueue = [...stageNodes];
@@ -266,9 +273,13 @@ export async function executeLocalSandbox(
               return;
             }
 
-            if (node.whenBranch?.trim() && !matchesBranchPattern(activeBranch, node.whenBranch)) {
+            const effectiveBranches = effectiveBranchesMap.get(node.id) ?? [];
+            if (
+              effectiveBranches.length > 0 &&
+              !effectiveBranches.some((pattern) => matchesBranchPattern(activeBranch, pattern))
+            ) {
               state.status = 'skipped';
-              const skipMsg = `[Skipped] "${state.name}" requires branch '${node.whenBranch}' (current: '${activeBranch}').\n`;
+              const skipMsg = `[Skipped] "${state.name}" requires branch [${effectiveBranches.join(', ')}] (current: '${activeBranch}').\n`;
               state.logs = skipMsg;
               callbacks.onLog(`\n--- Stage: ${state.name} ---\n${skipMsg}`);
               callbacks.onStagesUpdate([...stageStates]);

@@ -15,8 +15,15 @@ describe('Jenkinsfile Compiler & Reverse Parser', () => {
       expect(compiled.valid, `Template ${tpl.id} should be valid`).toBe(true);
       expect(compiled.jenkinsfile).toContain('pipeline {');
       expect(compiled.jenkinsfile).toContain('stages {');
-      expect(compiled.jobConfigXml).toContain('<flow-definition plugin="workflow-job">');
-      expect(compiled.jobConfigXml).toContain('<sandbox>true</sandbox>');
+      const isMultibranch = tpl.graph.nodes.some((n) => n.type === 'trigger_multibranch');
+      if (isMultibranch) {
+        expect(compiled.jobConfigXml).toContain(
+          '<org.jenkinsci.plugins.workflow.multibranch.WorkflowMultiBranchProject plugin="workflow-multibranch">'
+        );
+      } else {
+        expect(compiled.jobConfigXml).toContain('<flow-definition plugin="workflow-job">');
+        expect(compiled.jobConfigXml).toContain('<sandbox>true</sandbox>');
+      }
     }
     expect(categories.size).toBe(3);
   });
@@ -573,5 +580,54 @@ describe('Jenkinsfile Compiler & Reverse Parser', () => {
     expect(paramRun.stages.find((s) => s.name === 'Deploy QA')?.status).toBe('skipped');
     expect(paramRun.stages.find((s) => s.name === 'Deploy Staging')?.status).toBe('success');
     expect(paramRun.stages.find((s) => s.name === 'Deploy Production')?.status).toBe('skipped');
+  });
+
+  it('propagates 3 canvas branch triggers automatically and generates Multibranch XML', async () => {
+    const mbTpl = PIPELINE_TEMPLATES.find((t) => t.id === 'multibranch-3-triggers')!;
+    expect(mbTpl).toBeDefined();
+
+    const compiled = compilePipelineGraph(mbTpl.graph);
+    expect(compiled.valid).toBe(true);
+    expect(compiled.diagnostics.some((d) => d.code === 'DISCONNECTED_BLOCK')).toBe(false);
+    expect(compiled.jenkinsfile).toContain("branch 'develop'");
+    expect(compiled.jenkinsfile).toContain("branch 'release/*'");
+    expect(compiled.jenkinsfile).toContain("branch 'main'");
+    expect(compiled.jobConfigXml).toContain(
+      '<org.jenkinsci.plugins.workflow.multibranch.WorkflowMultiBranchProject plugin="workflow-multibranch">'
+    );
+    expect(compiled.jobConfigXml).toContain('<includes>develop release/* main</includes>');
+    expect(compiled.jobConfigXml).toContain('<scriptPath>Jenkinsfile</scriptPath>');
+
+    // Sandbox test on release/1.0 runs QA only, skips Dev & Prod
+    const qaRun = await executeLocalSandbox(
+      'mb3-qa-run',
+      mbTpl.graph,
+      compiled.stagesOrder,
+      false,
+      new AbortController().signal,
+      { onLog: () => undefined, onStagesUpdate: () => undefined },
+      { branch: 'release/1.0' }
+    );
+    expect(qaRun.status).toBe('success');
+    expect(qaRun.stages.find((s) => s.name === 'Deploy to Dev')?.status).toBe('skipped');
+    expect(qaRun.stages.find((s) => s.name === 'Deploy to QA')?.status).toBe('success');
+    expect(qaRun.stages.find((s) => s.name === 'Production Approval')?.status).toBe('skipped');
+    expect(qaRun.stages.find((s) => s.name === 'Deploy to Production')?.status).toBe('skipped');
+
+    // Sandbox test on main runs Prod Approval + Deploy to Production only
+    const prodRun = await executeLocalSandbox(
+      'mb3-prod-run',
+      mbTpl.graph,
+      compiled.stagesOrder,
+      false,
+      new AbortController().signal,
+      { onLog: () => undefined, onStagesUpdate: () => undefined },
+      { branch: 'main' }
+    );
+    expect(prodRun.status).toBe('success');
+    expect(prodRun.stages.find((s) => s.name === 'Deploy to Dev')?.status).toBe('skipped');
+    expect(prodRun.stages.find((s) => s.name === 'Deploy to QA')?.status).toBe('skipped');
+    expect(prodRun.stages.find((s) => s.name === 'Production Approval')?.status).toBe('success');
+    expect(prodRun.stages.find((s) => s.name === 'Deploy to Production')?.status).toBe('success');
   });
 });

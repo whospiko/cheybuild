@@ -7,8 +7,91 @@ import {
   PipelineNode,
 } from '../types/pipeline.js';
 
-const TRIGGER_TYPES = new Set(['trigger_manual', 'trigger_git_poll', 'trigger_cron']);
+const TRIGGER_TYPES = new Set([
+  'trigger_manual',
+  'trigger_git_poll',
+  'trigger_cron',
+  'trigger_multibranch',
+]);
 const POST_TYPES = new Set(['post_action']);
+
+/**
+ * Computes effective `when { branch ... }` patterns for each stage node, combining
+ * explicit `node.whenBranch` overrides with branch patterns inherited from upstream
+ * branch-scoped triggers (`trigger_git_poll` / `trigger_multibranch`).
+ */
+export function computeEffectiveStageBranches(
+  nodes: PipelineNode[],
+  edges: PipelineEdge[]
+): Map<string, string[]> {
+  const adj = new Map<string, string[]>();
+  for (const n of nodes) adj.set(n.id, []);
+  for (const e of edges) {
+    if (adj.has(e.source) && adj.has(e.target) && e.source !== e.target) {
+      adj.get(e.source)!.push(e.target);
+    }
+  }
+
+  const getTriggerPatterns = (t: PipelineNode): string[] | null => {
+    if (t.whenBranch?.trim()) return [t.whenBranch.trim()];
+    if (t.type === 'trigger_git_poll') {
+      const bp = typeof t.config?.branchPattern === 'string' ? t.config.branchPattern.trim() : '';
+      return bp ? bp.split(/[\s,]+/).filter(Boolean) : null;
+    }
+    if (t.type === 'trigger_multibranch') {
+      const inc = typeof t.config?.branchIncludes === 'string' ? t.config.branchIncludes.trim() : '';
+      if (!inc || inc === '*') return null;
+      return inc.split(/[\s,]+/).filter(Boolean);
+    }
+    return null;
+  };
+
+  const reaching = new Map<string, { hasUnscoped: boolean; patterns: Set<string> }>();
+  for (const n of nodes) {
+    if (!TRIGGER_TYPES.has(n.type)) {
+      reaching.set(n.id, { hasUnscoped: false, patterns: new Set() });
+    }
+  }
+
+  for (const t of nodes) {
+    if (!TRIGGER_TYPES.has(t.type)) continue;
+    const tPatterns = getTriggerPatterns(t);
+    const visited = new Set<string>([t.id]);
+    const queue: string[] = [...(adj.get(t.id) ?? [])];
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      if (visited.has(curr)) continue;
+      visited.add(curr);
+      const entry = reaching.get(curr);
+      if (entry) {
+        if (tPatterns === null) {
+          entry.hasUnscoped = true;
+        } else {
+          for (const p of tPatterns) entry.patterns.add(p);
+        }
+      }
+      for (const nxt of adj.get(curr) ?? []) {
+        if (!visited.has(nxt)) queue.push(nxt);
+      }
+    }
+  }
+
+  const result = new Map<string, string[]>();
+  for (const n of nodes) {
+    if (TRIGGER_TYPES.has(n.type)) continue;
+    if (n.whenBranch?.trim()) {
+      result.set(n.id, [n.whenBranch.trim()]);
+      continue;
+    }
+    const r = reaching.get(n.id);
+    if (r && !r.hasUnscoped && r.patterns.size > 0) {
+      result.set(n.id, Array.from(r.patterns));
+    } else {
+      result.set(n.id, []);
+    }
+  }
+  return result;
+}
 
 /**
  * Escapes text for safe inclusion inside Groovy single-quoted string literals.
@@ -455,15 +538,24 @@ export function compilePipelineGraph(graph: PipelineGraph): CompiledPipeline {
   lines.push('        timestamps()');
   lines.push('    }');
 
-  // Triggers block
+  // Triggers block (deduplicated when multiple branch triggers share the same schedule)
   const triggerLines: string[] = [];
+  const seenTriggerDirectives = new Set<string>();
   for (const t of triggerNodes) {
+    let directive = '';
     if (t.type === 'trigger_git_poll') {
       const interval = asStr(t.config?.interval, 'H/5 * * * *');
-      triggerLines.push(`        pollSCM('${escapeGroovySingle(interval)}')`);
+      directive = `        pollSCM('${escapeGroovySingle(interval)}')`;
     } else if (t.type === 'trigger_cron') {
       const cron = asStr(t.config?.cron, 'H 2 * * *');
-      triggerLines.push(`        cron('${escapeGroovySingle(cron)}')`);
+      directive = `        cron('${escapeGroovySingle(cron)}')`;
+    } else if (t.type === 'trigger_multibranch') {
+      const interval = asStr(t.config?.scanInterval, 'H/5 * * * *');
+      directive = `        pollSCM('${escapeGroovySingle(interval)}')`;
+    }
+    if (directive && !seenTriggerDirectives.has(directive)) {
+      seenTriggerDirectives.add(directive);
+      triggerLines.push(directive);
     }
   }
   if (triggerLines.length > 0) {
@@ -511,22 +603,40 @@ export function compilePipelineGraph(graph: PipelineGraph): CompiledPipeline {
     lines.push('        }');
   }
 
+  const effectiveBranchesMap = computeEffectiveStageBranches(graph.nodes, graph.edges);
+
   const renderSingleStage = (node: PipelineNode, stageName: string, indent: string) => {
     lines.push(`${indent}stage('${escapeGroovySingle(stageName)}') {`);
-    const branchRule = node.whenBranch?.trim();
+    const branchRules = effectiveBranchesMap.get(node.id) ?? [];
     const envRule = node.whenEnv?.trim();
     if (node.disabled) {
       lines.push(`${indent}    // Disabled in CheyBuild Studio`);
       lines.push(`${indent}    when { expression { return false } }`);
-    } else if (branchRule && envRule) {
+    } else if (branchRules.length > 0 && envRule) {
       lines.push(`${indent}    when {`);
       lines.push(`${indent}        allOf {`);
-      lines.push(`${indent}            branch '${escapeGroovySingle(branchRule)}'`);
+      if (branchRules.length === 1) {
+        lines.push(`${indent}            branch '${escapeGroovySingle(branchRules[0])}'`);
+      } else {
+        lines.push(`${indent}            anyOf {`);
+        for (const b of branchRules) {
+          lines.push(`${indent}                branch '${escapeGroovySingle(b)}'`);
+        }
+        lines.push(`${indent}            }`);
+      }
       lines.push(`${indent}            expression { params.TARGET_ENV == '${escapeGroovySingle(envRule)}' }`);
       lines.push(`${indent}        }`);
       lines.push(`${indent}    }`);
-    } else if (branchRule) {
-      lines.push(`${indent}    when { branch '${escapeGroovySingle(branchRule)}' }`);
+    } else if (branchRules.length === 1) {
+      lines.push(`${indent}    when { branch '${escapeGroovySingle(branchRules[0])}' }`);
+    } else if (branchRules.length > 1) {
+      lines.push(`${indent}    when {`);
+      lines.push(`${indent}        anyOf {`);
+      for (const b of branchRules) {
+        lines.push(`${indent}            branch '${escapeGroovySingle(b)}'`);
+      }
+      lines.push(`${indent}        }`);
+      lines.push(`${indent}    }`);
     } else if (envRule) {
       lines.push(`${indent}    when { expression { params.TARGET_ENV == '${escapeGroovySingle(envRule)}' } }`);
     }
@@ -617,21 +727,93 @@ export function compilePipelineGraph(graph: PipelineGraph): CompiledPipeline {
   lines.push('}');
   const jenkinsfile = lines.join('\n') + '\n';
 
-  const jobConfigXml = [
-    "<?xml version='1.1' encoding='UTF-8'?>",
-    '<flow-definition plugin="workflow-job">',
-    '  <actions/>',
-    '  <description>Managed by Jenkins Drag &amp; Drop BaaS</description>',
-    '  <keepDependencies>false</keepDependencies>',
-    '  <properties/>',
-    '  <definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition" plugin="workflow-cps">',
-    `    <script>${escapeXml(jenkinsfile)}</script>`,
-    '    <sandbox>true</sandbox>',
-    '  </definition>',
-    '  <triggers/>',
-    '  <disabled>false</disabled>',
-    '</flow-definition>',
-  ].join('\n');
+  const multibranchNodes = triggerNodes.filter((t) => t.type === 'trigger_multibranch');
+  let jobConfigXml: string;
+
+  if (multibranchNodes.length > 0) {
+    const primaryMb = multibranchNodes[0];
+    const repoUrl = asStr(primaryMb.config?.repoUrl, 'https://github.com/cheybuild/cheybuild.git').trim();
+    const scriptPath = asStr(primaryMb.config?.scriptPath, 'Jenkinsfile').trim() || 'Jenkinsfile';
+    const orphanedDays = Math.max(1, Math.floor(asNum(primaryMb.config?.orphanedDays, 7)));
+    const allPatterns = new Set<string>();
+    for (const t of triggerNodes) {
+      if (t.type === 'trigger_multibranch') {
+        const inc = asStr(t.config?.branchIncludes, '*').trim();
+        for (const p of inc.split(/[\s,]+/).filter(Boolean)) allPatterns.add(p);
+      } else if (t.type === 'trigger_git_poll') {
+        const bp = asStr(t.config?.branchPattern, '').trim();
+        for (const p of bp.split(/[\s,]+/).filter(Boolean)) allPatterns.add(p);
+      }
+    }
+    const includesSpec =
+      allPatterns.size === 0 || allPatterns.has('*') ? '*' : Array.from(allPatterns).join(' ');
+
+    jobConfigXml = [
+      "<?xml version='1.1' encoding='UTF-8'?>",
+      '<org.jenkinsci.plugins.workflow.multibranch.WorkflowMultiBranchProject plugin="workflow-multibranch">',
+      '  <actions/>',
+      '  <description>Managed by CheyBuild Multibranch Studio</description>',
+      '  <properties/>',
+      '  <views>',
+      '    <hudson.model.AllView>',
+      '      <name>All</name>',
+      '      <filterExecutors>false</filterExecutors>',
+      '      <filterQueue>false</filterQueue>',
+      '      <properties class="hudson.model.View$PropertyList"/>',
+      '    </hudson.model.AllView>',
+      '  </views>',
+      '  <healthMetrics/>',
+      '  <orphanedItemStrategy class="com.cloudbees.hudson.plugins.folder.computed.DefaultOrphanedItemStrategy" plugin="cloudbees-folder">',
+      '    <pruneDeadBranches>true</pruneDeadBranches>',
+      `    <daysToKeep>${orphanedDays}</daysToKeep>`,
+      '    <numToKeep>-1</numToKeep>',
+      '  </orphanedItemStrategy>',
+      '  <triggers>',
+      '    <com.cloudbees.hudson.plugins.folder.computed.PeriodicFolderTrigger plugin="cloudbees-folder">',
+      '      <spec>H/5 * * * *</spec>',
+      '      <interval>300000</interval>',
+      '    </com.cloudbees.hudson.plugins.folder.computed.PeriodicFolderTrigger>',
+      '  </triggers>',
+      '  <disabled>false</disabled>',
+      '  <sources class="jenkins.branch.MultiBranchProject$BranchSourceList" plugin="branch-api">',
+      '    <data>',
+      '      <jenkins.branch.BranchSource>',
+      '        <source class="jenkins.plugins.git.GitSCMSource" plugin="git">',
+      `          <id>${escapeXml(primaryMb.id)}</id>`,
+      `          <remote>${escapeXml(repoUrl)}</remote>`,
+      '          <traits>',
+      '            <jenkins.plugins.git.traits.BranchDiscoveryTrait/>',
+      '            <jenkins.scm.impl.trait.WildcardSCMHeadFilterTrait plugin="scm-api">',
+      `              <includes>${escapeXml(includesSpec)}</includes>`,
+      '              <excludes></excludes>',
+      '            </jenkins.scm.impl.trait.WildcardSCMHeadFilterTrait>',
+      '          </traits>',
+      '        </source>',
+      '      </jenkins.branch.BranchSource>',
+      '    </data>',
+      '  </sources>',
+      '  <factory class="org.jenkinsci.plugins.workflow.multibranch.WorkflowBranchProjectFactory">',
+      `    <scriptPath>${escapeXml(scriptPath)}</scriptPath>`,
+      '  </factory>',
+      '</org.jenkinsci.plugins.workflow.multibranch.WorkflowMultiBranchProject>',
+    ].join('\n');
+  } else {
+    jobConfigXml = [
+      "<?xml version='1.1' encoding='UTF-8'?>",
+      '<flow-definition plugin="workflow-job">',
+      '  <actions/>',
+      '  <description>Managed by CheyBuild Studio (BaaS)</description>',
+      '  <keepDependencies>false</keepDependencies>',
+      '  <properties/>',
+      '  <definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition" plugin="workflow-cps">',
+      `    <script>${escapeXml(jenkinsfile)}</script>`,
+      '    <sandbox>true</sandbox>',
+      '  </definition>',
+      '  <triggers/>',
+      '  <disabled>false</disabled>',
+      '</flow-definition>',
+    ].join('\n');
+  }
 
   const hasErrors = diagnostics.some((d) => d.severity === 'error');
   return {
