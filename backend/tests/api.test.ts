@@ -116,6 +116,30 @@ describe('Jenkins Drag & Drop BaaS REST API', () => {
 
     expect(runState.status).toBe('success');
     expect(runState.logs).toContain('RESULT:BaaS-Works');
+
+    // Duplicate pipeline (bodyless POST)
+    const dupRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/pipelines/${createdId}/duplicate`,
+    });
+    expect(dupRes.statusCode).toBe(201);
+    const dupId = dupRes.json().pipeline.id as string;
+    expect(dupRes.json().pipeline.name).toBe('Echo Test Pipeline (Copy)');
+
+    // Delete duplicated & original pipelines (bodyless DELETE)
+    const delDup = await ctx.app.inject({
+      method: 'DELETE',
+      url: `/api/pipelines/${dupId}`,
+    });
+    expect(delDup.statusCode).toBe(200);
+    expect(delDup.json().deleted).toBe(true);
+
+    const delOrig = await ctx.app.inject({
+      method: 'DELETE',
+      url: `/api/pipelines/${createdId}`,
+    });
+    expect(delOrig.statusCode).toBe(200);
+    expect(delOrig.json().deleted).toBe(true);
   });
 
   it('enforces API key when configured', async () => {

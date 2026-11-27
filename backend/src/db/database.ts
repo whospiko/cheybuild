@@ -183,6 +183,7 @@ export class AppDatabase {
   }
 
   deletePipeline(id: string): boolean {
+    this.db.prepare('DELETE FROM pipeline_runs WHERE pipeline_id = ?').run(id);
     const res = this.db.prepare('DELETE FROM pipelines WHERE id = ?').run(id);
     return Number(res.changes) > 0;
   }
