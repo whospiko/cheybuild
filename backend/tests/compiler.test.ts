@@ -380,4 +380,53 @@ describe('Jenkinsfile Compiler & Reverse Parser', () => {
     expect(parLogs).toContain('[FAIL-FAST]');
     expect(parLogs).toContain('[post:always] Post after failFast');
   });
+
+  it('compiles and runs real-world CheyBuild sequential and parallel quality templates in sandbox', async () => {
+    const seqTpl = PIPELINE_TEMPLATES.find((t) => t.id === 'standard-build-test-deploy')!;
+    const parTpl = PIPELINE_TEMPLATES.find((t) => t.id === 'cheybuild-parallel-quality')!;
+    expect(seqTpl).toBeDefined();
+    expect(parTpl).toBeDefined();
+
+    const seqCompiled = compilePipelineGraph(seqTpl.graph);
+    expect(seqCompiled.valid).toBe(true);
+    expect(seqCompiled.stagesOrder).toEqual([
+      ['Checkout CheyBuild'],
+      ['Install Dependencies'],
+      ['Build'],
+      ['Test'],
+      ['Deploy'],
+    ]);
+    expect(seqCompiled.jenkinsfile).toContain('post {');
+
+    const parCompiled = compilePipelineGraph(parTpl.graph);
+    expect(parCompiled.valid).toBe(true);
+    expect(parCompiled.stagesOrder).toEqual([
+      ['Checkout Repo'],
+      ['Build & Install'],
+      ['Unit Tests', 'Integration & Security', 'Static Analysis'],
+      ['Deploy & Archive'],
+    ]);
+    expect(parCompiled.jenkinsfile).toContain('failFast true');
+    expect(parCompiled.jenkinsfile).toContain('parallel {');
+
+    const seqRun = await executeLocalSandbox(
+      'tpl-seq-run',
+      seqTpl.graph,
+      seqCompiled.stagesOrder,
+      false,
+      new AbortController().signal,
+      { onLog: () => undefined, onStagesUpdate: () => undefined }
+    );
+    expect(seqRun.status).toBe('success');
+
+    const parRun = await executeLocalSandbox(
+      'tpl-par-run',
+      parTpl.graph,
+      parCompiled.stagesOrder,
+      false,
+      new AbortController().signal,
+      { onLog: () => undefined, onStagesUpdate: () => undefined }
+    );
+    expect(parRun.status).toBe('success');
+  });
 });
