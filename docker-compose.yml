@@ -1,0 +1,53 @@
+services:
+  jenkins-core:
+    build:
+      context: ./jenkins-core
+    container_name: jdd-jenkins-core
+    ports:
+      - "8080:8080"
+      - "50000:50000"
+    environment:
+      - JENKINS_ADMIN_USER=admin
+      - JENKINS_ADMIN_PASSWORD=admin123
+      - JENKINS_PUBLIC_URL=http://localhost:8080/
+    volumes:
+      - jenkins_home:/var/jenkins_home
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -u admin:admin123 http://localhost:8080/api/json || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+
+  backend:
+    build:
+      context: ./backend
+    container_name: jdd-baas-backend
+    ports:
+      - "4000:4000"
+    environment:
+      - PORT=4000
+      - HOST=0.0.0.0
+      - DATABASE_PATH=/app/data/pipelines.db
+      - JENKINS_URL=http://jenkins-core:8080
+      - JENKINS_USER=admin
+      - JENKINS_TOKEN=admin123
+      - CORS_ORIGIN=http://localhost:5173,http://localhost:3000
+    volumes:
+      - backend_data:/app/data
+    depends_on:
+      jenkins-core:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: jdd-studio-ui
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  jenkins_home:
+  backend_data:

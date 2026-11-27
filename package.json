@@ -1,0 +1,14 @@
+{
+  "name": "jenkins-drag-drop-baas",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Beginner-friendly Backend-as-a-Service & Prebuilt Drag-and-Drop Visual Pipeline Studio powered by Jenkins Core",
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "test": "npm --prefix backend test",
+    "typecheck": "npm --prefix backend run typecheck && npm --prefix frontend run typecheck"
+  }
+}
