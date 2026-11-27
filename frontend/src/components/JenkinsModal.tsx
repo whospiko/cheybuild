@@ -84,7 +84,7 @@ export function JenkinsModal({ open, onClose, onStatusChange }: JenkinsModalProp
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Server size={18} style={{ color: '#60a5fa' }} />
+            <Server size={18} style={{ color: 'var(--primary)' }} />
             <h3 style={{ margin: 0, fontSize: 15 }}>Jenkins Core Connection</h3>
           </div>
           <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>
@@ -143,9 +143,13 @@ export function JenkinsModal({ open, onClose, onStatusChange }: JenkinsModalProp
           <div
             className={`diag-item ${testResult.connected ? '' : 'diag-warning'}`}
             style={{
-              background: testResult.connected ? 'rgba(16, 185, 129, 0.14)' : undefined,
-              border: testResult.connected ? '1px solid rgba(16, 185, 129, 0.35)' : undefined,
-              color: testResult.connected ? '#a7f3d0' : undefined,
+              background: testResult.connected
+                ? 'color-mix(in oklch, var(--chart-4) 15%, transparent)'
+                : undefined,
+              border: testResult.connected
+                ? '1px solid color-mix(in oklch, var(--chart-4) 40%, transparent)'
+                : undefined,
+              color: testResult.connected ? 'var(--chart-4)' : undefined,
               marginBottom: 12,
             }}
           >

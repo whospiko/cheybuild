@@ -192,7 +192,7 @@ export function InspectorPanel({
                         <>
                           <label className="field-label">
                             {field.label}
-                            {field.required && <span style={{ color: '#f87171' }}> *</span>}
+                            {field.required && <span style={{ color: 'var(--destructive)' }}> *</span>}
                           </label>
                           {field.type === 'select' ? (
                             <select

@@ -74,7 +74,7 @@ function summarizeConfig(type: BlockType, config: Record<string, unknown>): stri
 export function PipelineNodeCard({ id, data, selected }: NodeProps) {
   const nodeData = data as PipelineFlowNodeData;
   const def = nodeData.definition;
-  const color = def?.color ?? '#3b82f6';
+  const color = def?.color ?? 'var(--primary)';
   const summary = summarizeConfig(nodeData.blockType, nodeData.config ?? {});
 
   const isTrigger = nodeData.blockType.startsWith('trigger_');
@@ -134,7 +134,7 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
         <Handle
           type="target"
           position={Position.Left}
-          style={{ width: 10, height: 10, background: '#60a5fa', border: '2px solid #0f172a' }}
+          style={{ width: 10, height: 10, background: 'var(--primary)', border: '2px solid var(--card)' }}
         />
       )}
 
@@ -154,21 +154,21 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
           >
             {nodeData.label}
           </div>
-          <div style={{ fontSize: 10, color: '#94a3b8' }}>{def?.title ?? nodeData.blockType}</div>
+          <div style={{ fontSize: 10, color: 'var(--muted-foreground)' }}>{def?.title ?? nodeData.blockType}</div>
         </div>
 
         {nodeData.stageStatus === 'running' && (
-          <Loader2 size={14} className="spin" style={{ color: '#60a5fa' }} />
+          <Loader2 size={14} className="spin" style={{ color: 'var(--primary)' }} />
         )}
         {nodeData.stageStatus === 'success' && (
-          <CheckCircle2 size={14} style={{ color: '#10b981' }} />
+          <CheckCircle2 size={14} style={{ color: 'var(--success)' }} />
         )}
-        {nodeData.stageStatus === 'failed' && <XCircle size={14} style={{ color: '#ef4444' }} />}
+        {nodeData.stageStatus === 'failed' && <XCircle size={14} style={{ color: 'var(--danger)' }} />}
         {nodeData.stageStatus === 'skipped' && (
-          <SkipForward size={13} style={{ color: '#94a3b8' }} />
+          <SkipForward size={13} style={{ color: 'var(--muted-foreground)' }} />
         )}
         {nodeData.hasError && !nodeData.stageStatus && !nodeData.disabled && (
-          <AlertCircle size={14} style={{ color: '#ef4444' }} />
+          <AlertCircle size={14} style={{ color: 'var(--danger)' }} />
         )}
       </div>
 
@@ -203,7 +203,7 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
           <Handle
             type="source"
             position={Position.Right}
-            style={{ width: 10, height: 10, background: '#34d399', border: '2px solid #0f172a' }}
+            style={{ width: 10, height: 10, background: 'var(--success)', border: '2px solid var(--card)' }}
           />
           <button
             type="button"

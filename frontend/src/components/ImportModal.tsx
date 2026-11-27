@@ -63,7 +63,7 @@ export function ImportModal({ open, onClose, onImportGraph }: ImportModalProps) 
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <FileCode size={18} style={{ color: '#60a5fa' }} />
+            <FileCode size={18} style={{ color: 'var(--primary)' }} />
             <h3 style={{ margin: 0, fontSize: 15 }}>Import Existing Jenkinsfile</h3>
           </div>
           <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>

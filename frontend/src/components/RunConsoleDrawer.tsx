@@ -132,9 +132,9 @@ export function RunConsoleDrawer({
               <div className="stage-pills">
                 {activeRun.stages.map((st) => (
                   <div key={st.id} className="stage-pill">
-                    {st.status === 'running' && <Loader2 size={12} style={{ color: '#60a5fa' }} />}
-                    {st.status === 'success' && <CheckCircle2 size={12} style={{ color: '#10b981' }} />}
-                    {st.status === 'failed' && <XCircle size={12} style={{ color: '#ef4444' }} />}
+                    {st.status === 'running' && <Loader2 size={12} style={{ color: 'var(--primary)' }} />}
+                    {st.status === 'success' && <CheckCircle2 size={12} style={{ color: 'var(--success)' }} />}
+                    {st.status === 'failed' && <XCircle size={12} style={{ color: 'var(--danger)' }} />}
                     <span>{st.name}</span>
                     {st.durationMs !== undefined && (
                       <span style={{ color: 'var(--text-muted)' }}>

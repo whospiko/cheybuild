@@ -24,12 +24,14 @@ import {
   Map as MapIcon,
   Maximize2,
   Minus,
+  Moon,
   Play,
   Plus,
   Redo2,
   Save,
   Server,
   Settings,
+  Sun,
   Trash2,
   Undo2,
   Unlock,
@@ -93,7 +95,7 @@ function toFlowEdges(
     target: e.target,
     type: 'pipelineEdge',
     animated: true,
-    style: { stroke: '#60a5fa', strokeWidth: 2 },
+    style: { stroke: 'var(--primary)', strokeWidth: 2 },
     data: handlers ?? {},
   }));
 }
@@ -128,6 +130,13 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('block');
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return localStorage.getItem('jdd-theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   const [showMiniMap, setShowMiniMap] = useState(true);
   const [canvasLocked, setCanvasLocked] = useState(false);
   const [nodeModalId, setNodeModalId] = useState<string | null>(null);
@@ -162,6 +171,15 @@ export function App() {
   edgesRef.current = edges;
 
   const blockMap = useMemo(() => new Map(blocks.map((b) => [b.type, b])), [blocks]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      localStorage.setItem('jdd-theme', theme);
+    } catch {
+      // ignore storage failure
+    }
+  }, [theme]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -629,7 +647,7 @@ export function App() {
             ...connection,
             type: 'pipelineEdge',
             animated: true,
-            style: { stroke: '#60a5fa', strokeWidth: 2 },
+            style: { stroke: 'var(--primary)', strokeWidth: 2 },
             data: {
               onInsertBetween: handleInsertBetweenPrompt,
               onDeleteEdge: handleDeleteEdge,
@@ -659,7 +677,7 @@ export function App() {
             target: newId,
             type: 'pipelineEdge',
             animated: true,
-            style: { stroke: '#60a5fa', strokeWidth: 2 },
+            style: { stroke: 'var(--primary)', strokeWidth: 2 },
             data: {
               onInsertBetween: handleInsertBetweenPrompt,
               onDeleteEdge: handleDeleteEdge,
@@ -687,7 +705,7 @@ export function App() {
             target: newId,
             type: 'pipelineEdge',
             animated: true,
-            style: { stroke: '#60a5fa', strokeWidth: 2 },
+            style: { stroke: 'var(--primary)', strokeWidth: 2 },
             data: {
               onInsertBetween: handleInsertBetweenPrompt,
               onDeleteEdge: handleDeleteEdge,
@@ -699,7 +717,7 @@ export function App() {
             target: quickAddState.targetNodeId,
             type: 'pipelineEdge',
             animated: true,
-            style: { stroke: '#60a5fa', strokeWidth: 2 },
+            style: { stroke: 'var(--primary)', strokeWidth: 2 },
             data: {
               onInsertBetween: handleInsertBetweenPrompt,
               onDeleteEdge: handleDeleteEdge,
@@ -913,6 +931,16 @@ export function App() {
         </div>
 
         <div className="topbar-actions">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Google shadcn theme`}
+            aria-label="Toggle Theme"
+          >
+            {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
+          </button>
+
           <button type="button" className="btn btn-sm" onClick={() => setImportModalOpen(true)}>
             <FileCode size={13} /> Import Jenkinsfile
           </button>
@@ -925,7 +953,7 @@ export function App() {
           >
             <Server
               size={13}
-              style={{ color: jenkinsStatus?.connected ? '#10b981' : '#f59e0b' }}
+              style={{ color: jenkinsStatus?.connected ? 'var(--success)' : 'var(--warning)' }}
             />
             {jenkinsStatus?.connected
               ? `Jenkins v${jenkinsStatus.jenkinsVersion ?? ''}`
@@ -975,12 +1003,12 @@ export function App() {
             top: 64,
             right: 18,
             zIndex: 60,
-            background: '#1e293b',
-            border: '1px solid #3b82f6',
-            color: '#f8fafc',
+            background: 'var(--popover)',
+            border: '1px solid var(--ring)',
+            color: 'var(--popover-foreground)',
             padding: '8px 14px',
-            borderRadius: 8,
-            boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
+            borderRadius: 'var(--radius)',
+            boxShadow: 'var(--shadow-lg)',
           }}
         >
           {toast}
@@ -1018,7 +1046,7 @@ export function App() {
                         target: newId,
                         type: 'pipelineEdge',
                         animated: true,
-                        style: { stroke: '#60a5fa', strokeWidth: 2 },
+                        style: { stroke: 'var(--primary)', strokeWidth: 2 },
                         data: {
                           onInsertBetween: handleInsertBetweenPrompt,
                           onDeleteEdge: handleDeleteEdge,
@@ -1063,7 +1091,7 @@ export function App() {
               edit &amp; test
             </div>
             <ReactFlow
-              colorMode="dark"
+              colorMode={theme}
               nodes={nodes}
               edges={edges}
               nodeTypes={nodeTypes}
@@ -1124,7 +1152,7 @@ export function App() {
               fitView
               fitViewOptions={{ padding: 0.25 }}
             >
-              <Background color="#1e293b" gap={18} />
+              <Background color="var(--border)" gap={18} />
               <Controls showZoom={false} showFitView={false} showInteractive={false}>
                 <ControlButton
                   onClick={() => void rfInstance?.zoomIn({ duration: 200 })}
@@ -1250,14 +1278,14 @@ export function App() {
                 <MiniMap
                   pannable
                   zoomable
-                  maskColor="rgba(15, 23, 42, 0.72)"
-                  nodeColor="#3b82f6"
+                  maskColor="color-mix(in oklch, var(--background) 76%, transparent)"
+                  nodeColor="var(--primary)"
                   style={{
                     width: 136,
                     height: 84,
-                    background: '#0f172a',
-                    border: '1px solid #334155',
-                    borderRadius: 8,
+                    background: 'var(--card)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 'var(--radius)',
                     margin: `0 ${inspectorOpen ? 372 : 12}px 30px 0`,
                     transition: 'margin 0.2s ease',
                   }}
