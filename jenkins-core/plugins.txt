@@ -1,0 +1,8 @@
+workflow-aggregator:latest
+pipeline-stage-view:latest
+pipeline-model-definition:latest
+git:latest
+ws-cleanup:latest
+timestamper:latest
+credentials-binding:latest
+configuration-as-code:latest
