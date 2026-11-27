@@ -279,37 +279,52 @@ export function App() {
   };
 
   const handleCreateNew = async () => {
-    const starter = templates[0];
-    const graph: PipelineGraph = starter
-      ? starter.graph
-      : { version: '1.0', settings: DEFAULT_SETTINGS, nodes: [], edges: [] };
-    const res = await baasApi.createPipeline({
-      name: `New Pipeline ${pipelines.length + 1}`,
-      description: 'Created in Drag & Drop Studio',
-      graph,
-    });
-    setPipelines((prev) => [res.pipeline, ...prev]);
-    await selectPipeline(res.pipeline);
-    showToast('Created new pipeline');
+    try {
+      const starter = templates[0];
+      const graph: PipelineGraph = starter
+        ? starter.graph
+        : { version: '1.0', settings: DEFAULT_SETTINGS, nodes: [], edges: [] };
+      const res = await baasApi.createPipeline({
+        name: `New Pipeline ${pipelines.length + 1}`,
+        description: 'Created in Drag & Drop Studio',
+        graph,
+      });
+      setPipelines((prev) => [res.pipeline, ...prev]);
+      await selectPipeline(res.pipeline);
+      showToast('Created new pipeline');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to create pipeline');
+    }
   };
 
   const handleDuplicate = async () => {
     if (!activePipelineId) return;
-    const res = await baasApi.duplicatePipeline(activePipelineId);
-    setPipelines((prev) => [res.pipeline, ...prev]);
-    await selectPipeline(res.pipeline);
-    showToast('Duplicated pipeline');
+    try {
+      if (dirty) {
+        await handleSavePipeline();
+      }
+      const res = await baasApi.duplicatePipeline(activePipelineId);
+      setPipelines((prev) => [res.pipeline, ...prev]);
+      await selectPipeline(res.pipeline);
+      showToast('Duplicated pipeline');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to duplicate pipeline');
+    }
   };
 
   const handleDeleteCurrent = async () => {
     if (!activePipelineId || pipelines.length <= 1) return;
-    await baasApi.deletePipeline(activePipelineId);
-    const remaining = pipelines.filter((p) => p.id !== activePipelineId);
-    setPipelines(remaining);
-    if (remaining[0]) {
-      await selectPipeline(remaining[0]);
+    try {
+      await baasApi.deletePipeline(activePipelineId);
+      const remaining = pipelines.filter((p) => p.id !== activePipelineId);
+      setPipelines(remaining);
+      if (remaining[0]) {
+        await selectPipeline(remaining[0]);
+      }
+      showToast('Pipeline deleted');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete pipeline');
     }
-    showToast('Pipeline deleted');
   };
 
   const addBlockAtPosition = (type: BlockType, position: { x: number; y: number }) => {

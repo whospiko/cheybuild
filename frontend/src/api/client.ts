@@ -14,12 +14,16 @@ import {
 const API_BASE = '/api';
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (init?.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
   const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
     headers: {
-      'Content-Type': 'application/json',
+      ...headers,
       ...(init?.headers ?? {}),
     },
-    ...init,
   });
 
   if (!res.ok) {
