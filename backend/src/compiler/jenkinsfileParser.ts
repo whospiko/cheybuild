@@ -37,7 +37,7 @@ export function parseJenkinsfileToGraph(jenkinsfile: string): PipelineGraph {
       position: { x: xCursor, y: yCenter },
       config: { interval: pollMatch[1] },
     });
-    xCursor += 260;
+    xCursor += 380;
   } else if (cronMatch) {
     nodes.push({
       id: 'imp-trigger',
@@ -46,7 +46,7 @@ export function parseJenkinsfileToGraph(jenkinsfile: string): PipelineGraph {
       position: { x: xCursor, y: yCenter },
       config: { cron: cronMatch[1] },
     });
-    xCursor += 260;
+    xCursor += 380;
   } else {
     nodes.push({
       id: 'imp-trigger',
@@ -55,7 +55,7 @@ export function parseJenkinsfileToGraph(jenkinsfile: string): PipelineGraph {
       position: { x: xCursor, y: yCenter },
       config: { description: 'Imported from Jenkinsfile' },
     });
-    xCursor += 260;
+    xCursor += 380;
   }
 
   // Extract stages using balanced-brace scanning
@@ -91,7 +91,7 @@ export function parseJenkinsfileToGraph(jenkinsfile: string): PipelineGraph {
       position: { x: xCursor, y: yCenter },
       config: mapped.config,
     });
-    xCursor += 270;
+    xCursor += 380;
   }
 
   // Fallback if no stages matched
