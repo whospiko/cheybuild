@@ -568,10 +568,36 @@ textarea {
   pointer-events: none;
 }
 
-/* Override React Flow controls for dark theme */
+/* Override React Flow controls & attribution for dark theme */
 .react-flow__controls button {
   background: var(--bg-card) !important;
   border-color: var(--border) !important;
   color: var(--text-primary) !important;
   fill: var(--text-primary) !important;
+}
+
+.react-flow__attribution {
+  background: rgba(15, 23, 42, 0.78) !important;
+  color: #64748b !important;
+  border-radius: 4px 0 0 0;
+  font-size: 9px !important;
+  padding: 2px 5px !important;
+}
+
+.react-flow__attribution a {
+  color: #64748b !important;
+}
+
+.minimap-toggle-btn {
+  background: rgba(15, 23, 42, 0.9) !important;
+  border-color: #334155 !important;
+  color: var(--text-secondary) !important;
+  padding: 3px 8px !important;
+  font-size: 10.5px !important;
+  backdrop-filter: blur(6px);
+}
+
+.minimap-toggle-btn:hover {
+  color: var(--text-primary) !important;
+  border-color: var(--accent) !important;
 }

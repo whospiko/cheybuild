@@ -7,6 +7,7 @@ import {
   Edge,
   MiniMap,
   Node,
+  Panel,
   ReactFlow,
   ReactFlowInstance,
   useEdgesState,
@@ -14,7 +15,9 @@ import {
 } from '@xyflow/react';
 import {
   CopyPlus,
+  EyeOff,
   FileCode,
+  Map as MapIcon,
   Play,
   Plus,
   Save,
@@ -95,6 +98,7 @@ export function App() {
   const [importModalOpen, setImportModalOpen] = useState(false);
 
   const [consoleOpen, setConsoleOpen] = useState(false);
+  const [showMiniMap, setShowMiniMap] = useState(true);
   const [activeRun, setActiveRun] = useState<PipelineRunRecord | null>(null);
   const [runHistory, setRunHistory] = useState<PipelineRunRecord[]>([]);
   const eventSourceRef = useRef<EventSource | null>(null);
@@ -626,10 +630,38 @@ export function App() {
             >
               <Background color="#1e293b" gap={18} />
               <Controls />
-              <MiniMap
-                style={{ background: '#0f172a', border: '1px solid #283548' }}
-                nodeColor="#3b82f6"
-              />
+              {showMiniMap && (
+                <MiniMap
+                  pannable
+                  zoomable
+                  maskColor="rgba(15, 23, 42, 0.72)"
+                  nodeColor="#3b82f6"
+                  style={{
+                    width: 136,
+                    height: 84,
+                    background: '#0f172a',
+                    border: '1px solid #334155',
+                    borderRadius: 8,
+                    margin: '0 12px 30px 0',
+                  }}
+                />
+              )}
+              <Panel
+                position="bottom-right"
+                style={{
+                  margin: showMiniMap ? '0 14px 118px 0' : '0 12px 30px 0',
+                }}
+              >
+                <button
+                  type="button"
+                  className="btn btn-sm minimap-toggle-btn"
+                  onClick={() => setShowMiniMap((v) => !v)}
+                  title={showMiniMap ? 'Hide MiniMap' : 'Show MiniMap'}
+                >
+                  {showMiniMap ? <EyeOff size={11} /> : <MapIcon size={11} />}
+                  {showMiniMap ? 'Hide Map' : 'Show Map'}
+                </button>
+              </Panel>
             </ReactFlow>
           </div>
 
