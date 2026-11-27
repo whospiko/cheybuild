@@ -40,7 +40,6 @@ import {
   Unlock,
   UploadCloud,
   Wand2,
-  Workflow,
 } from 'lucide-react';
 import { baasApi } from './api/client';
 import { BlockPalette } from './components/BlockPalette';
@@ -1033,11 +1032,11 @@ export function App() {
       <header className="topbar">
         <div className="brand">
           <div className="brand-logo">
-            <Workflow size={18} />
+            <img src="/cheybuild-icon.png" alt="CheyBuild logo" />
           </div>
           <div>
-            <div className="brand-title">Jenkins Drag &amp; Drop Studio</div>
-            <div className="brand-sub">Visual CI/CD BaaS · Powered by Jenkins Core</div>
+            <div className="brand-title">CheyBuild</div>
+            <div className="brand-sub">Build with Victory · Powered by Jenkins Core</div>
           </div>
         </div>
 

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/cheybuild-logo.jpg" alt="CheyBuild — Build with Victory" width="260" />
+</p>
+
 # CheyBuild
 
 **Open-source Jenkins visual pipeline builder** — a beginner-friendly **Backend-as-a-Service (BaaS)** and **Drag-and-Drop Visual Pipeline Studio** powered by **Jenkins Core**. Users build CI/CD pipelines visually by dragging and connecting prebuilt blocks—no Groovy or `Jenkinsfile` coding required.
