@@ -1,0 +1,587 @@
+import { BLOCK_MAP } from '../catalog/blocks.js';
+import {
+  CompiledPipeline,
+  DiagnosticMessage,
+  PipelineEdge,
+  PipelineGraph,
+  PipelineNode,
+} from '../types/pipeline.js';
+
+const TRIGGER_TYPES = new Set(['trigger_manual', 'trigger_git_poll', 'trigger_cron']);
+const POST_TYPES = new Set(['post_action']);
+
+/**
+ * Escapes text for safe inclusion inside Groovy single-quoted string literals.
+ */
+function escapeGroovySingle(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+/**
+ * Escapes text for Groovy double-quoted string literals while preserving Jenkins ${VAR} interpolation.
+ */
+function escapeGroovyDouble(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+/**
+ * Escapes text for safe embedding inside XML elements.
+ */
+export function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/**
+ * Sanitizes a user-provided stage name so it is unique and readable in Jenkins Stage View.
+ */
+function uniqueStageName(raw: string, used: Set<string>): string {
+  const base = raw.trim() || 'Stage';
+  let candidate = base;
+  let counter = 2;
+  while (used.has(candidate)) {
+    candidate = `${base} (${counter})`;
+    counter += 1;
+  }
+  used.add(candidate);
+  return candidate;
+}
+
+function asStr(val: unknown, fallback = ''): string {
+  return typeof val === 'string' ? val : fallback;
+}
+
+function asBool(val: unknown, fallback = false): boolean {
+  return typeof val === 'boolean' ? val : fallback;
+}
+
+function asNum(val: unknown, fallback = 0): number {
+  return typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+}
+
+/**
+ * Wraps a shell command cleanly for Jenkins `sh`, handling subdirectories and multi-line scripts.
+ */
+function renderShellStep(command: string, workingDir: string, indent: string): string[] {
+  const trimmedCmd = command.trim() || 'echo "No command configured"';
+  const dir = workingDir.trim();
+  const lines: string[] = [];
+
+  const innerIndent = dir && dir !== '.' ? `${indent}    ` : indent;
+  if (dir && dir !== '.') {
+    lines.push(`${indent}dir('${escapeGroovySingle(dir)}') {`);
+  }
+
+  if (trimmedCmd.includes('\n')) {
+    const safeMulti = trimmedCmd.replace(/'''/g, "\\'\\'\\'");
+    lines.push(`${innerIndent}sh '''`);
+    for (const line of safeMulti.split('\n')) {
+      lines.push(`${innerIndent}    ${line}`);
+    }
+    lines.push(`${innerIndent}'''`);
+  } else {
+    lines.push(`${innerIndent}sh '${escapeGroovySingle(trimmedCmd)}'`);
+  }
+
+  if (dir && dir !== '.') {
+    lines.push(`${indent}}`);
+  }
+  return lines;
+}
+
+/**
+ * Renders the Jenkins Declarative steps inside a single stage block.
+ */
+function renderStageSteps(node: PipelineNode, indent: string): string[] {
+  const cfg = node.config ?? {};
+
+  switch (node.type) {
+    case 'git_checkout': {
+      const repoUrl = asStr(cfg.repoUrl, 'https://github.com/octocat/Hello-World.git');
+      const branch = asStr(cfg.branch, 'main');
+      const shallow = asBool(cfg.shallowClone, true);
+      if (shallow) {
+        return [
+          `${indent}checkout([`,
+          `${indent}    $class: 'GitSCM',`,
+          `${indent}    branches: [[name: '*/${escapeGroovySingle(branch)}']],`,
+          `${indent}    extensions: [[$class: 'CloneOption', shallow: true, depth: 1]],`,
+          `${indent}    userRemoteConfigs: [[url: '${escapeGroovySingle(repoUrl)}']]`,
+          `${indent}])`,
+        ];
+      }
+      return [`${indent}git branch: '${escapeGroovySingle(branch)}', url: '${escapeGroovySingle(repoUrl)}'`];
+    }
+
+    case 'install_deps': {
+      const eco = asStr(cfg.ecosystem, 'node-npm');
+      const dir = asStr(cfg.workingDir, '.');
+      const cmdMap: Record<string, string> = {
+        'node-npm': 'if [ -f package-lock.json ]; then npm ci; else npm install; fi',
+        'node-bun': 'bun install',
+        'python-pip': 'pip install -r requirements.txt',
+        'java-maven': 'mvn dependency:resolve -B',
+        'go-mod': 'go mod download',
+      };
+      return renderShellStep(cmdMap[eco] ?? 'npm install', dir, indent);
+    }
+
+    case 'lint_code': {
+      const tool = asStr(cfg.tool, 'npm-lint');
+      const failOnError = asBool(cfg.failOnError, true);
+      const cmdMap: Record<string, string> = {
+        'npm-lint': 'npm run lint',
+        'python-ruff': 'ruff check .',
+        'java-checkstyle': 'mvn checkstyle:check',
+        'tsc-check': 'npx tsc --noEmit',
+      };
+      const baseCmd = cmdMap[tool] ?? 'npm run lint';
+      const cmd = failOnError ? baseCmd : `${baseCmd} || echo "Lint warnings detected (non-blocking)"`;
+      return renderShellStep(cmd, '.', indent);
+    }
+
+    case 'run_tests': {
+      const framework = asStr(cfg.framework, 'npm-test');
+      const customCmd = asStr(cfg.customCommand, '');
+      const retryCount = Math.min(3, Math.max(0, Math.floor(asNum(cfg.retryCount, 0))));
+      const cmdMap: Record<string, string> = {
+        'npm-test': 'npm test',
+        'python-pytest': 'pytest',
+        'java-maven': 'mvn test',
+        'go-test': 'go test ./...',
+        custom: customCmd || 'echo "Set a custom test command"',
+      };
+      const innerSteps = renderShellStep(
+        cmdMap[framework] ?? 'npm test',
+        '.',
+        retryCount > 0 ? `${indent}    ` : indent
+      );
+      if (retryCount > 0) {
+        return [`${indent}retry(${retryCount + 1}) {`, ...innerSteps, `${indent}}`];
+      }
+      return innerSteps;
+    }
+
+    case 'security_scan': {
+      const scanner = asStr(cfg.scanner, 'npm-audit');
+      const blockOnHigh = asBool(cfg.blockOnHigh, false);
+      const cmdMap: Record<string, string> = {
+        'npm-audit': 'npm audit --audit-level=high',
+        'pip-audit': 'pip-audit',
+        'trivy-fs': 'trivy fs --exit-code 1 --severity HIGH,CRITICAL .',
+      };
+      const baseCmd = cmdMap[scanner] ?? 'npm audit --audit-level=high';
+      const cmd = blockOnHigh ? baseCmd : `${baseCmd} || echo "Security findings logged (non-blocking)"`;
+      return renderShellStep(cmd, '.', indent);
+    }
+
+    case 'build_docker': {
+      const image = asStr(cfg.imageName, 'my-app').trim() || 'my-app';
+      const tag = asStr(cfg.tag, 'latest').trim() || 'latest';
+      const dockerfile = asStr(cfg.dockerfile, 'Dockerfile').trim() || 'Dockerfile';
+      const push = asBool(cfg.pushToRegistry, false);
+      const lines = [
+        `${indent}sh "docker build -f ${escapeGroovyDouble(dockerfile)} -t ${escapeGroovyDouble(image)}:${escapeGroovyDouble(tag)} ."`,
+      ];
+      if (push) {
+        lines.push(`${indent}sh "docker push ${escapeGroovyDouble(image)}:${escapeGroovyDouble(tag)}"`);
+      }
+      return lines;
+    }
+
+    case 'run_command': {
+      const command = asStr(cfg.command, 'echo "Hello Jenkins"');
+      const workingDir = asStr(cfg.workingDir, '.');
+      return renderShellStep(command, workingDir, indent);
+    }
+
+    case 'approval_gate': {
+      const message = asStr(cfg.message, 'Approve to continue?');
+      const okLabel = asStr(cfg.okLabel, 'Approve');
+      return [
+        `${indent}input message: '${escapeGroovySingle(message)}', ok: '${escapeGroovySingle(okLabel)}'`,
+      ];
+    }
+
+    case 'archive_artifacts': {
+      const pattern = asStr(cfg.pattern, 'dist/**');
+      const allowEmpty = asBool(cfg.allowEmpty, true);
+      return [
+        `${indent}archiveArtifacts artifacts: '${escapeGroovySingle(pattern)}', allowEmptyArchive: ${allowEmpty}, fingerprint: true`,
+      ];
+    }
+
+    case 'notify_webhook': {
+      const channelType = asStr(cfg.channelType, 'console');
+      const webhookUrl = asStr(cfg.webhookUrl, '');
+      const message = asStr(cfg.message, 'Pipeline finished!');
+      if (channelType === 'webhook' && webhookUrl.trim()) {
+        return [
+          `${indent}sh """curl -sS -X POST -H 'Content-Type: application/json' -d '{"text":"${escapeGroovyDouble(message)}"}' '${escapeGroovySingle(webhookUrl)}' || true"""`,
+        ];
+      }
+      return [`${indent}echo "${escapeGroovyDouble(message)}"`];
+    }
+
+    default:
+      return [`${indent}echo 'Running ${escapeGroovySingle(node.label)}'`];
+  }
+}
+
+/**
+ * Validates node fields against the block catalog and returns beginner-friendly diagnostics.
+ */
+function validateNodeConfig(node: PipelineNode): DiagnosticMessage[] {
+  const diagnostics: DiagnosticMessage[] = [];
+  const def = BLOCK_MAP.get(node.type);
+  if (!def) {
+    diagnostics.push({
+      severity: 'error',
+      code: 'UNKNOWN_BLOCK',
+      nodeId: node.id,
+      message: `Block "${node.label}" has an unknown type (${node.type}).`,
+      hint: 'Remove this block and drag a valid block from the left palette.',
+    });
+    return diagnostics;
+  }
+
+  for (const field of def.fields) {
+    if (!field.required) continue;
+    const raw = node.config?.[field.key];
+    if (typeof raw !== 'string' || raw.trim().length === 0) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'MISSING_REQUIRED_FIELD',
+        nodeId: node.id,
+        message: `"${node.label}" is missing "${field.label}".`,
+        hint: field.helpText,
+      });
+    }
+  }
+
+  if (node.type === 'run_tests' && node.config?.framework === 'custom') {
+    const customCmd = asStr(node.config?.customCommand, '').trim();
+    if (!customCmd) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'MISSING_CUSTOM_TEST_CMD',
+        nodeId: node.id,
+        message: `"${node.label}" uses Custom Test Runner but no command was entered.`,
+        hint: 'Fill in "Custom Command" or pick a preset framework like npm test or pytest.',
+      });
+    }
+  }
+
+  return diagnostics;
+}
+
+/**
+ * Computes topological execution waves (layers) for stage nodes so connected
+ * branches naturally run in order, and sibling branches run in Jenkins `parallel`.
+ */
+function sortStageWaves(
+  stageNodes: PipelineNode[],
+  edges: PipelineEdge[]
+): { waves: PipelineNode[][]; hasCycle: boolean; disconnectedIds: string[] } {
+  const stageIds = new Set(stageNodes.map((n) => n.id));
+  const nodeById = new Map(stageNodes.map((n) => [n.id, n]));
+
+  const inDegree = new Map<string, number>();
+  const adj = new Map<string, string[]>();
+  const degreeTotal = new Map<string, number>();
+
+  for (const n of stageNodes) {
+    inDegree.set(n.id, 0);
+    adj.set(n.id, []);
+    degreeTotal.set(n.id, 0);
+  }
+
+  for (const edge of edges) {
+    if (stageIds.has(edge.source) && stageIds.has(edge.target) && edge.source !== edge.target) {
+      adj.get(edge.source)!.push(edge.target);
+      inDegree.set(edge.target, (inDegree.get(edge.target) ?? 0) + 1);
+      degreeTotal.set(edge.source, (degreeTotal.get(edge.source) ?? 0) + 1);
+      degreeTotal.set(edge.target, (degreeTotal.get(edge.target) ?? 0) + 1);
+    }
+  }
+
+  const waves: PipelineNode[][] = [];
+  let queue = stageNodes
+    .filter((n) => (inDegree.get(n.id) ?? 0) === 0)
+    .sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y);
+
+  let visited = 0;
+
+  while (queue.length > 0) {
+    waves.push(queue);
+    const nextIds: string[] = [];
+    for (const node of queue) {
+      visited += 1;
+      for (const target of adj.get(node.id) ?? []) {
+        const nextDeg = (inDegree.get(target) ?? 0) - 1;
+        inDegree.set(target, nextDeg);
+        if (nextDeg === 0) {
+          nextIds.push(target);
+        }
+      }
+    }
+    queue = nextIds
+      .map((id) => nodeById.get(id)!)
+      .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x);
+  }
+
+  const disconnectedIds =
+    stageNodes.length > 1
+      ? stageNodes
+          .filter((n) => {
+            const hasStageConn = (degreeTotal.get(n.id) ?? 0) > 0;
+            const hasAnyConn = edges.some((e) => e.source === n.id || e.target === n.id);
+            return !hasStageConn && !hasAnyConn;
+          })
+          .map((n) => n.id)
+      : [];
+
+  return {
+    waves,
+    hasCycle: visited < stageNodes.length,
+    disconnectedIds,
+  };
+}
+
+/**
+ * Compiles a visual drag-and-drop PipelineGraph into:
+ * 1. A valid Declarative Jenkinsfile
+ * 2. A Jenkins WorkflowJob config.xml
+ * 3. Beginner-friendly validation diagnostics
+ */
+export function compilePipelineGraph(graph: PipelineGraph): CompiledPipeline {
+  const diagnostics: DiagnosticMessage[] = [];
+
+  const triggerNodes = graph.nodes.filter((n) => TRIGGER_TYPES.has(n.type));
+  const postNodes = graph.nodes.filter((n) => POST_TYPES.has(n.type));
+  const stageNodes = graph.nodes.filter((n) => !TRIGGER_TYPES.has(n.type) && !POST_TYPES.has(n.type));
+
+  for (const node of graph.nodes) {
+    diagnostics.push(...validateNodeConfig(node));
+  }
+
+  if (stageNodes.length === 0) {
+    diagnostics.push({
+      severity: 'error',
+      code: 'NO_STAGES',
+      message: 'Your pipeline needs at least one build or test block.',
+      hint: 'Drag a block like "Download Code", "Run Automated Tests", or "Run Shell Step" onto the canvas.',
+    });
+  }
+
+  if (graph.settings.agent.type === 'docker' && !graph.settings.agent.dockerImage?.trim()) {
+    diagnostics.push({
+      severity: 'error',
+      code: 'MISSING_DOCKER_AGENT_IMAGE',
+      message: 'Docker execution agent is selected, but no Docker image name is specified.',
+      hint: 'Enter an image such as "node:22-alpine" or switch Agent back to "Any Available".',
+    });
+  }
+
+  if (graph.settings.agent.type === 'label' && !graph.settings.agent.label?.trim()) {
+    diagnostics.push({
+      severity: 'error',
+      code: 'MISSING_AGENT_LABEL',
+      message: 'Custom Agent Label is selected, but the label is empty.',
+      hint: 'Enter a Jenkins agent label like "linux" or switch to "Any Available".',
+    });
+  }
+
+  const { waves, hasCycle, disconnectedIds } = sortStageWaves(stageNodes, graph.edges);
+
+  if (hasCycle) {
+    diagnostics.push({
+      severity: 'error',
+      code: 'CYCLE_DETECTED',
+      message: 'Your pipeline connections form a loop (cycle), which Jenkins cannot run.',
+      hint: 'Click and delete one of the backward arrows so blocks flow strictly from start to finish.',
+    });
+  }
+
+  for (const id of disconnectedIds) {
+    const node = stageNodes.find((n) => n.id === id);
+    if (node) {
+      diagnostics.push({
+        severity: 'warning',
+        code: 'DISCONNECTED_BLOCK',
+        nodeId: id,
+        message: `"${node.label}" is not connected to any other block.`,
+        hint: 'Drag a connector arrow to link this block into your pipeline flow.',
+      });
+    }
+  }
+
+  // Render Jenkinsfile even if warnings exist; if cycle exists, fallback order for preview
+  const effectiveWaves = hasCycle ? [stageNodes] : waves;
+  const usedStageNames = new Set<string>();
+  const stagesOrder: string[][] = [];
+
+  const lines: string[] = [
+    '// Generated by Jenkins Drag & Drop Studio (BaaS)',
+    '// Beginners never have to edit this file manually — customize blocks visually!',
+    'pipeline {',
+  ];
+
+  // Agent block
+  if (graph.settings.agent.type === 'docker') {
+    const img = escapeGroovySingle(graph.settings.agent.dockerImage?.trim() || 'alpine:latest');
+    lines.push('    agent {');
+    lines.push(`        docker { image '${img}' }`);
+    lines.push('    }');
+  } else if (graph.settings.agent.type === 'label') {
+    const lbl = escapeGroovySingle(graph.settings.agent.label?.trim() || 'linux');
+    lines.push(`    agent { label '${lbl}' }`);
+  } else {
+    lines.push('    agent any');
+  }
+
+  // Options block
+  lines.push('');
+  lines.push('    options {');
+  lines.push(`        timeout(time: ${graph.settings.timeoutMinutes || 30}, unit: 'MINUTES')`);
+  if (graph.settings.disableConcurrentBuilds) {
+    lines.push('        disableConcurrentBuilds()');
+  }
+  lines.push('        timestamps()');
+  lines.push('    }');
+
+  // Triggers block
+  const triggerLines: string[] = [];
+  for (const t of triggerNodes) {
+    if (t.type === 'trigger_git_poll') {
+      const interval = asStr(t.config?.interval, 'H/5 * * * *');
+      triggerLines.push(`        pollSCM('${escapeGroovySingle(interval)}')`);
+    } else if (t.type === 'trigger_cron') {
+      const cron = asStr(t.config?.cron, 'H 2 * * *');
+      triggerLines.push(`        cron('${escapeGroovySingle(cron)}')`);
+    }
+  }
+  if (triggerLines.length > 0) {
+    lines.push('');
+    lines.push('    triggers {');
+    lines.push(...triggerLines);
+    lines.push('    }');
+  }
+
+  // Environment block
+  const validEnv = (graph.settings.environment ?? []).filter((e) => e.key.trim().length > 0);
+  if (validEnv.length > 0) {
+    lines.push('');
+    lines.push('    environment {');
+    for (const env of validEnv) {
+      const cleanKey = env.key.trim().replace(/[^A-Za-z0-9_]/g, '_');
+      lines.push(`        ${cleanKey} = '${escapeGroovySingle(env.value)}'`);
+    }
+    lines.push('    }');
+  }
+
+  // Stages block
+  lines.push('');
+  lines.push('    stages {');
+
+  if (graph.settings.cleanWorkspaceBeforeBuild) {
+    lines.push("        stage('Clean Workspace') {");
+    lines.push('            steps {');
+    lines.push('                cleanWs()');
+    lines.push('            }');
+    lines.push('        }');
+  }
+
+  effectiveWaves.forEach((wave, waveIndex) => {
+    if (wave.length === 1) {
+      const node = wave[0];
+      const stageName = uniqueStageName(node.label, usedStageNames);
+      stagesOrder.push([stageName]);
+      lines.push(`        stage('${escapeGroovySingle(stageName)}') {`);
+      lines.push('            steps {');
+      lines.push(...renderStageSteps(node, '                '));
+      lines.push('            }');
+      lines.push('        }');
+    } else if (wave.length > 1) {
+      const parallelGroupName = uniqueStageName(`Parallel Group ${waveIndex + 1}`, usedStageNames);
+      const branchNames: string[] = [];
+      lines.push(`        stage('${escapeGroovySingle(parallelGroupName)}') {`);
+      lines.push('            parallel {');
+      for (const node of wave) {
+        const branchName = uniqueStageName(node.label, usedStageNames);
+        branchNames.push(branchName);
+        lines.push(`                stage('${escapeGroovySingle(branchName)}') {`);
+        lines.push('                    steps {');
+        lines.push(...renderStageSteps(node, '                        '));
+        lines.push('                    }');
+        lines.push('                }');
+      }
+      stagesOrder.push(branchNames);
+      lines.push('            }');
+      lines.push('        }');
+    }
+  });
+
+  lines.push('    }');
+
+  // Post block
+  if (postNodes.length > 0) {
+    const grouped = new Map<string, PipelineNode[]>();
+    for (const p of postNodes) {
+      const cond = asStr(p.config?.condition, 'always');
+      const allowedCond = cond === 'success' || cond === 'failure' ? cond : 'always';
+      if (!grouped.has(allowedCond)) grouped.set(allowedCond, []);
+      grouped.get(allowedCond)!.push(p);
+    }
+
+    lines.push('');
+    lines.push('    post {');
+    for (const [cond, nodes] of grouped.entries()) {
+      lines.push(`        ${cond} {`);
+      for (const p of nodes) {
+        const msg = asStr(p.config?.message, '').trim();
+        const cleanWs = asBool(p.config?.cleanWorkspace, false);
+        if (msg) {
+          lines.push(`            echo '${escapeGroovySingle(msg)}'`);
+        }
+        if (cleanWs) {
+          lines.push('            cleanWs()');
+        }
+      }
+      lines.push('        }');
+    }
+    lines.push('    }');
+  }
+
+  lines.push('}');
+  const jenkinsfile = lines.join('\n') + '\n';
+
+  const jobConfigXml = [
+    "<?xml version='1.1' encoding='UTF-8'?>",
+    '<flow-definition plugin="workflow-job">',
+    '  <actions/>',
+    '  <description>Managed by Jenkins Drag &amp; Drop BaaS</description>',
+    '  <keepDependencies>false</keepDependencies>',
+    '  <properties/>',
+    '  <definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition" plugin="workflow-cps">',
+    `    <script>${escapeXml(jenkinsfile)}</script>`,
+    '    <sandbox>true</sandbox>',
+    '  </definition>',
+    '  <triggers/>',
+    '  <disabled>false</disabled>',
+    '</flow-definition>',
+  ].join('\n');
+
+  const hasErrors = diagnostics.some((d) => d.severity === 'error');
+  return {
+    valid: !hasErrors,
+    jenkinsfile,
+    jobConfigXml,
+    stagesOrder,
+    diagnostics,
+  };
+}
