@@ -135,19 +135,19 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
           type="target"
           position={Position.Left}
           className="jdd-handle jdd-handle-target"
-          style={{ width: 13, height: 13, background: 'var(--primary)', border: '2px solid var(--card)' }}
+          style={{ width: 14, height: 14, background: 'var(--primary)', border: '2px solid var(--card)' }}
         />
       )}
 
       <div className="flow-node-header">
-        <div className="palette-icon" style={{ background: color, width: 24, height: 24 }}>
-          <BlockIcon name={def?.icon ?? 'Terminal'} size={13} />
+        <div className="palette-icon" style={{ background: color, width: 28, height: 28 }}>
+          <BlockIcon name={def?.icon ?? 'Terminal'} size={15} />
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div
             style={{
               fontWeight: 600,
-              fontSize: 12,
+              fontSize: 13,
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -155,7 +155,9 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
           >
             {nodeData.label}
           </div>
-          <div style={{ fontSize: 10, color: 'var(--muted-foreground)' }}>{def?.title ?? nodeData.blockType}</div>
+          <div style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>
+            {def?.title ?? nodeData.blockType}
+          </div>
         </div>
 
         {nodeData.stageStatus === 'running' && (
@@ -205,7 +207,7 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
             type="source"
             position={Position.Right}
             className="jdd-handle jdd-handle-source"
-            style={{ width: 13, height: 13, background: 'var(--success)', border: '2px solid var(--card)' }}
+            style={{ width: 14, height: 14, background: 'var(--success)', border: '2px solid var(--card)' }}
           />
           <button
             type="button"

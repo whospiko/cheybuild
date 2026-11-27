@@ -1111,7 +1111,7 @@ export function App() {
                 const selected = nodes.find((n) => n.id === selectedNodeId);
                 if (selected && selected.data.blockType !== 'post_action') {
                   const newId = addBlockAtPosition(type, {
-                    x: selected.position.x + 290,
+                    x: selected.position.x + 375,
                     y: selected.position.y,
                   });
                   if (newId) {
@@ -1335,23 +1335,24 @@ export function App() {
                   {canvasLocked ? <Lock size={13} /> : <Unlock size={13} />}
                 </ControlButton>
               </Controls>
-              <Panel position="top-left" style={{ margin: '12px 0 0 12px' }}>
+              <Panel position="top-left" style={{ margin: '14px 0 0 14px' }}>
                 {!paletteOpen && (
                   <button
                     type="button"
                     className="n8n-plus-trigger"
                     onClick={() => setPaletteOpen(true)}
-                    title="Open Blocks & Templates Drawer"
+                    title="Add Blocks & Templates"
                     aria-label="Open Blocks & Templates Drawer"
                   >
                     <Plus size={18} />
+                    <span>Add Block</span>
                   </button>
                 )}
               </Panel>
               <Panel
                 position="top-right"
                 style={{
-                  margin: `12px ${inspectorOpen ? 372 : 12}px 0 0`,
+                  margin: `14px ${inspectorOpen ? 474 : 14}px 0 0`,
                   display: 'flex',
                   gap: 6,
                   transition: 'margin 0.2s ease',
@@ -1429,12 +1430,12 @@ export function App() {
                   maskColor="color-mix(in oklch, var(--background) 76%, transparent)"
                   nodeColor="var(--primary)"
                   style={{
-                    width: 136,
-                    height: 84,
+                    width: 144,
+                    height: 88,
                     background: 'var(--card)',
                     border: '1px solid var(--border)',
                     borderRadius: 'var(--radius)',
-                    margin: `0 ${inspectorOpen ? 372 : 12}px 30px 0`,
+                    margin: `0 ${inspectorOpen ? 474 : 14}px 30px 0`,
                     transition: 'margin 0.2s ease',
                   }}
                 />
@@ -1442,7 +1443,7 @@ export function App() {
               <Panel
                 position="bottom-right"
                 style={{
-                  margin: `0 ${inspectorOpen ? 374 : 12}px ${showMiniMap ? 118 : 30}px 0`,
+                  margin: `0 ${inspectorOpen ? 474 : 14}px ${showMiniMap ? 122 : 30}px 0`,
                   transition: 'margin 0.2s ease',
                 }}
               >

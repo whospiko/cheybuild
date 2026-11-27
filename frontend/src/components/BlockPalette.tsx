@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import { Layers, Plus, Search, Sparkles, X } from 'lucide-react';
-import { BlockDefinition, BlockType, CategoryMeta, PipelineTemplate } from '../types';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, Layers, Plus, Search, Sparkles, X } from 'lucide-react';
+import { BlockCategory, BlockDefinition, BlockType, CategoryMeta, PipelineTemplate } from '../types';
 import { BlockIcon } from './BlockIcon';
 
 interface BlockPaletteProps {
@@ -13,6 +13,16 @@ interface BlockPaletteProps {
   onClose: () => void;
 }
 
+const SHORT_CATEGORY_LABEL: Record<BlockCategory, string> = {
+  trigger: 'Triggers',
+  source: 'Git',
+  build: 'Build',
+  test: 'Test',
+  deploy: 'Deploy',
+  notify: 'Notify',
+  control: 'Control',
+};
+
 export function BlockPalette({
   open,
   categories,
@@ -24,152 +34,204 @@ export function BlockPalette({
 }: BlockPaletteProps) {
   const [tab, setTab] = useState<'blocks' | 'templates'>('blocks');
   const [search, setSearch] = useState('');
+  const [activeCategory, setActiveCategory] = useState<BlockCategory | 'all'>('all');
+  const searchRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setTimeout(() => searchRef.current?.focus(), 80);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   const query = search.trim().toLowerCase();
-  const filteredBlocks = blocks.filter(
-    (b) =>
+  const filteredBlocks = blocks.filter((b) => {
+    const matchesCat = activeCategory === 'all' || b.category === activeCategory;
+    if (!matchesCat) return false;
+    if (!query) return true;
+    return (
       b.title.toLowerCase().includes(query) ||
       b.shortDescription.toLowerCase().includes(query) ||
       b.category.toLowerCase().includes(query)
-  );
+    );
+  });
 
   return (
     <aside className={`palette-drawer ${open ? 'open' : ''}`} aria-hidden={!open}>
-      <div className="tab-bar" style={{ alignItems: 'center' }}>
+      <div className="drawer-top-header">
+        <div>
+          <div className="drawer-title">Add to Pipeline</div>
+          <div className="drawer-subtitle">Drag onto canvas or click any block to append</div>
+        </div>
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          onClick={onClose}
+          title="Close (Esc)"
+          aria-label="Close Blocks Drawer"
+        >
+          <X size={16} />
+        </button>
+      </div>
+
+      <div className="tab-bar">
         <button
           type="button"
           className={`tab-btn ${tab === 'blocks' ? 'active' : ''}`}
           onClick={() => setTab('blocks')}
         >
-          <Layers size={13} /> Blocks
+          <Layers size={14} /> Pipeline Blocks ({blocks.length})
         </button>
         <button
           type="button"
           className={`tab-btn ${tab === 'templates' ? 'active' : ''}`}
           onClick={() => setTab('templates')}
         >
-          <Sparkles size={13} /> Templates
-        </button>
-        <button
-          type="button"
-          className="btn btn-sm btn-ghost"
-          onClick={onClose}
-          title="Close Drawer"
-          style={{ padding: '5px 7px' }}
-        >
-          <X size={14} />
+          <Sparkles size={14} /> Starter Templates ({templates.length})
         </button>
       </div>
 
       {tab === 'blocks' ? (
         <>
-          <div style={{ padding: '10px 12px 6px', borderBottom: '1px solid var(--border)' }}>
+          <div className="palette-controls">
             <div style={{ position: 'relative' }}>
               <Search
-                size={13}
+                size={14}
                 style={{
                   position: 'absolute',
-                  left: 9,
+                  left: 11,
                   top: '50%',
                   transform: 'translateY(-50%)',
                   color: 'var(--text-muted)',
                 }}
               />
               <input
-                className="text-input w-full"
-                style={{ paddingLeft: 28 }}
-                placeholder="Search blocks (git, test, docker)..."
+                ref={searchRef}
+                className="text-input w-full input-lg"
+                style={{ paddingLeft: 34 }}
+                placeholder="Search blocks (git, test, docker, notify)..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 6 }}>
-              Drag any block onto the canvas, or click + to add.
+
+            <div className="category-chips">
+              <button
+                type="button"
+                className={`cat-chip ${activeCategory === 'all' ? 'active' : ''}`}
+                onClick={() => setActiveCategory('all')}
+              >
+                All
+              </button>
+              {categories.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  className={`cat-chip ${activeCategory === cat.id ? 'active' : ''}`}
+                  onClick={() => setActiveCategory(cat.id)}
+                >
+                  {SHORT_CATEGORY_LABEL[cat.id] ?? cat.label}
+                </button>
+              ))}
             </div>
           </div>
 
-          <div className="panel-scroll">
-            {categories.map((cat) => {
-              const catBlocks = filteredBlocks.filter((b) => b.category === cat.id);
-              if (catBlocks.length === 0) return null;
-
-              return (
-                <div key={cat.id} className="category-group">
-                  <div className="category-title">{cat.label}</div>
-                  {catBlocks.map((block) => (
-                    <div
-                      key={block.type}
-                      className="palette-card"
-                      draggable
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData('application/jdd-block', block.type);
-                        e.dataTransfer.effectAllowed = 'move';
-                      }}
-                    >
-                      <div className="palette-icon" style={{ background: block.color }}>
-                        <BlockIcon name={block.icon} size={14} />
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div className="palette-title">{block.title}</div>
-                        <div className="palette-desc">{block.shortDescription}</div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        title={`Add ${block.title}`}
-                        onClick={() => onQuickAddBlock(block.type)}
+          <div className="panel-scroll panel-scroll-spacious">
+            {filteredBlocks.length === 0 ? (
+              <div className="empty-state-box">
+                No blocks matched &ldquo;{search}&rdquo;. Try clearing the search or choosing All.
+              </div>
+            ) : (
+              <div className="palette-grid">
+                {filteredBlocks.map((block) => (
+                  <div
+                    key={block.type}
+                    className="palette-card-lg"
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData('application/jdd-block', block.type);
+                      e.dataTransfer.effectAllowed = 'move';
+                    }}
+                    onClick={() => onQuickAddBlock(block.type)}
+                    title={`Click to add "${block.title}" or drag onto canvas`}
+                  >
+                    <div className="palette-card-lg-top">
+                      <div
+                        className="palette-icon"
+                        style={{ background: block.color, width: 34, height: 34 }}
                       >
-                        <Plus size={12} />
-                      </button>
+                        <BlockIcon name={block.icon} size={17} />
+                      </div>
+                      <span className="palette-add-badge">
+                        <Plus size={12} /> Add
+                      </span>
                     </div>
-                  ))}
-                </div>
-              );
-            })}
+                    <div className="palette-title-lg">{block.title}</div>
+                    <div className="palette-desc-lg">{block.shortDescription}</div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </>
       ) : (
-        <div className="panel-scroll">
+        <div className="panel-scroll panel-scroll-spacious">
           <div className="tip-box">
-            Pick a starter template below to load a complete drag-and-drop Jenkins pipeline in one
-            click!
+            Pick a ready-made CI/CD workflow below to load all stages and connections in one click.
           </div>
-          {templates.map((tpl) => (
-            <div key={tpl.id} className="template-card">
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: 6,
-                }}
-              >
-                <span className="badge badge-blue">{tpl.badge}</span>
-                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  {tpl.difficulty} · {tpl.estimatedTime}
-                </span>
+          <div className="template-list">
+            {templates.map((tpl) => (
+              <div key={tpl.id} className="template-card-lg">
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: 8,
+                  }}
+                >
+                  <span className="badge badge-blue">{tpl.badge}</span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    {tpl.difficulty} · {tpl.estimatedTime}
+                  </span>
+                </div>
+                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>{tpl.name}</div>
+                <div
+                  style={{
+                    fontSize: 12.5,
+                    color: 'var(--text-secondary)',
+                    lineHeight: 1.45,
+                    marginBottom: 10,
+                  }}
+                >
+                  {tpl.description}
+                </div>
+
+                <div className="template-flow-preview">
+                  {tpl.graph.nodes.map((node, idx) => (
+                    <span key={node.id} className="template-step-chip">
+                      {node.label}
+                      {idx < tpl.graph.nodes.length - 1 && (
+                        <ArrowRight size={10} style={{ opacity: 0.6 }} />
+                      )}
+                    </span>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg w-full"
+                  style={{ justifyContent: 'center', marginTop: 10 }}
+                  onClick={() => onLoadTemplate(tpl)}
+                >
+                  Use This Template
+                </button>
               </div>
-              <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{tpl.name}</div>
-              <div
-                style={{
-                  fontSize: 11.5,
-                  color: 'var(--text-secondary)',
-                  lineHeight: 1.4,
-                  marginBottom: 9,
-                }}
-              >
-                {tpl.description}
-              </div>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm w-full"
-                style={{ justifyContent: 'center' }}
-                onClick={() => onLoadTemplate(tpl)}
-              >
-                Use This Template
-              </button>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       )}
     </aside>

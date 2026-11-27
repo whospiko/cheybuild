@@ -50,8 +50,8 @@ export function computeTidyLayout(
   const leftovers = nodes.filter((n) => !placed.has(n.id));
   if (leftovers.length > 0) waves.push(leftovers);
 
-  const COL_GAP = 340;
-  const ROW_GAP = 140;
+  const COL_GAP = 375;
+  const ROW_GAP = 150;
   const START_X = 60;
   const CENTER_Y = 200;
 
