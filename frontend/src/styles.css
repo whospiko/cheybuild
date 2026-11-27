@@ -1221,6 +1221,133 @@ textarea {
   text-overflow: ellipsis;
 }
 
+/* n8n Wide Orchestrator Hub & Circular Sub-Nodes */
+.flow-node-card.n8n-hub-node {
+  width: 240px;
+  height: 76px;
+  border-radius: 14px;
+  padding: 0 14px;
+  justify-content: flex-start;
+}
+
+.n8n-hub-content {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-width: 0;
+}
+
+.n8n-hero-icon-wrap.n8n-hub-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  flex-shrink: 0;
+}
+
+.n8n-hub-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.n8n-hub-title {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.n8n-hub-sub {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+
+.jdd-diamond-handle {
+  width: 11px !important;
+  height: 11px !important;
+  border-radius: 2px !important;
+  background: var(--muted-foreground) !important;
+  border: 1.5px solid var(--card) !important;
+  transform: translate(-50%, 50%) rotate(45deg) !important;
+  bottom: -1px !important;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+
+.jdd-diamond-handle.jdd-diamond-top {
+  top: -1px !important;
+  bottom: auto !important;
+  transform: translate(-50%, -50%) rotate(45deg) !important;
+}
+
+.jdd-diamond-handle:hover {
+  background: var(--primary) !important;
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--ring) 28%, transparent);
+}
+
+.n8n-port-label {
+  position: absolute;
+  top: calc(100% + 9px);
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.n8n-port-plus {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+
+.n8n-port-plus:hover {
+  border-color: var(--ring);
+  color: var(--primary);
+  background: var(--secondary);
+}
+
+.flow-node-card.n8n-circle-subnode {
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  justify-content: center;
+  align-items: center;
+}
+
+.flow-node-card.n8n-circle-subnode .n8n-node-caption {
+  width: 122px;
+}
+
+.n8n-circle-inner {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 /* Inspector Forms */
 .field-group {
   margin-bottom: 13px;

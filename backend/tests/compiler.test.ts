@@ -630,4 +630,45 @@ describe('Jenkinsfile Compiler & Reverse Parser', () => {
     expect(prodRun.stages.find((s) => s.name === 'Production Approval')?.status).toBe('success');
     expect(prodRun.stages.find((s) => s.name === 'Deploy to Production')?.status).toBe('success');
   });
+
+  it('compiles Stage Orchestrator Hub with circular sub-nodes into agent/env/creds/parallel & runs in sandbox', async () => {
+    const hubTpl = PIPELINE_TEMPLATES.find((t) => t.id === 'n8n-orchestrator-quality-gate')!;
+    expect(hubTpl).toBeDefined();
+
+    const compiled = compilePipelineGraph(hubTpl.graph);
+    expect(compiled.valid).toBe(true);
+    expect(compiled.diagnostics.some((d) => d.code === 'DISCONNECTED_SUB_NODE')).toBe(false);
+    expect(compiled.jenkinsfile).toContain("docker { image 'node:22-alpine' }");
+    expect(compiled.jenkinsfile).toContain("TARGET_ENV = 'staging'");
+    expect(compiled.jenkinsfile).toContain("CORS_ORIGIN = 'https://staging.cheybuild.dev'");
+    expect(compiled.jenkinsfile).toContain("DEPLOY_CREDS = credentials('cheybuild-staging-creds')");
+    expect(compiled.jenkinsfile).toContain('parallel {');
+    expect(compiled.jenkinsfile).toContain("stage('Unit Tests')");
+    expect(compiled.jenkinsfile).toContain("stage('Typecheck Lint')");
+    expect(compiled.stagesOrder).toEqual([
+      ['Checkout CheyBuild'],
+      ['Unit Tests', 'Typecheck Lint'],
+      ['Archive Dist'],
+    ]);
+
+    let hubLogs = '';
+    const runRes = await executeLocalSandbox(
+      'hub-subnodes-run',
+      hubTpl.graph,
+      compiled.stagesOrder,
+      false,
+      new AbortController().signal,
+      {
+        onLog: (c) => {
+          hubLogs += c;
+        },
+        onStagesUpdate: () => undefined,
+      }
+    );
+    expect(runRes.status).toBe('success');
+    expect(runRes.stages.find((s) => s.name === 'Unit Tests')?.status).toBe('success');
+    expect(runRes.stages.find((s) => s.name === 'Typecheck Lint')?.status).toBe('success');
+    expect(hubLogs).toContain('Running cheybuild Vitest suite (staging)');
+    expect(hubLogs).toContain("Bound 'cheybuild-staging-creds' to DEPLOY_CREDS (masked)");
+  });
 });

@@ -27,7 +27,11 @@ export type BlockType =
   | 'archive_artifacts'
   | 'approval_gate'
   | 'notify_webhook'
-  | 'post_action';
+  | 'post_action'
+  | 'stage_hub'
+  | 'sub_env'
+  | 'sub_creds'
+  | 'sub_task';
 
 export type AgentType = 'any' | 'docker' | 'label';
 
@@ -77,6 +81,8 @@ export interface PipelineEdge {
   id: string;
   source: string;
   target: string;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
   label?: string;
 }
 
@@ -215,6 +221,10 @@ export const PipelineNodeSchema = z.object({
     'approval_gate',
     'notify_webhook',
     'post_action',
+    'stage_hub',
+    'sub_env',
+    'sub_creds',
+    'sub_task',
   ]),
   label: z.string().min(1).max(80),
   position: z.object({
@@ -243,6 +253,8 @@ export const PipelineEdgeSchema = z.object({
   id: z.string().min(1),
   source: z.string().min(1),
   target: z.string().min(1),
+  sourceHandle: z.string().nullable().optional(),
+  targetHandle: z.string().nullable().optional(),
   label: z.string().optional(),
 });
 

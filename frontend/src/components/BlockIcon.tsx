@@ -1,16 +1,20 @@
 import {
   Archive,
   Bell,
+  CheckSquare,
   Clock,
   Container,
+  Cpu,
   Flag,
   FlaskConical,
   GitBranch,
   GitCommitHorizontal,
   GitFork,
+  KeyRound,
   Package,
   Play,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Terminal,
   UserCheck,
@@ -28,6 +32,14 @@ export function BlockIcon({ name, size = 15 }: { name: string; size?: number }) 
       return <GitBranch size={size} />;
     case 'GitFork':
       return <GitFork size={size} />;
+    case 'Cpu':
+      return <Cpu size={size} />;
+    case 'SlidersHorizontal':
+      return <SlidersHorizontal size={size} />;
+    case 'KeyRound':
+      return <KeyRound size={size} />;
+    case 'CheckSquare':
+      return <CheckSquare size={size} />;
     case 'Package':
       return <Package size={size} />;
     case 'Sparkles':

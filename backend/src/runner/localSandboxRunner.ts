@@ -2,7 +2,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { computeEffectiveStageBranches } from '../compiler/jenkinsfileCompiler.js';
+import {
+  collectStageAttachments,
+  computeEffectiveStageBranches,
+  SUB_NODE_TYPES,
+} from '../compiler/jenkinsfileCompiler.js';
 import { PipelineGraph, PipelineNode, StageRunState } from '../types/pipeline.js';
 
 const TRIGGER_TYPES = new Set([
@@ -90,6 +94,12 @@ function resolveSandboxAction(
         kind: 'simulated',
         summary: `Notification: ${str('message', 'Pipeline finished!')}`,
       };
+    case 'sub_task':
+      return {
+        kind: 'shell',
+        cmd: str('command', 'echo "Running sub-task"'),
+        cwd: str('workingDir', '.'),
+      };
     default:
       return { kind: 'simulated', summary: `Executed "${node.label}"` };
   }
@@ -149,19 +159,23 @@ export async function executeLocalSandbox(
   const workspaceDir = path.join(os.tmpdir(), 'jdd-sandbox', runId);
   await fs.mkdir(workspaceDir, { recursive: true });
 
-  const stageNodes = graph.nodes.filter((n) => !TRIGGER_TYPES.has(n.type) && !POST_TYPES.has(n.type));
+  const stageNodes = graph.nodes.filter(
+    (n) => !TRIGGER_TYPES.has(n.type) && !POST_TYPES.has(n.type) && !SUB_NODE_TYPES.has(n.type)
+  );
   const postNodes = graph.nodes.filter((n) => POST_TYPES.has(n.type));
+  const { attachments } = collectStageAttachments(graph.nodes, graph.edges);
   const effectiveBranchesMap = computeEffectiveStageBranches(graph.nodes, graph.edges);
 
   // Build ordered waves matching stagesOrder
-  const nodeQueue = [...stageNodes];
+  const allTrackableNodes = [...stageNodes, ...graph.nodes.filter((n) => n.type === 'sub_task')];
+  const nodeQueue = [...allTrackableNodes];
   const nodeByName = new Map<string, PipelineNode>();
   for (const n of nodeQueue) {
     nodeByName.set(n.label.trim() || 'Stage', n);
   }
 
   const stageStates: StageRunState[] = stagesOrder.flat().map((name, idx) => {
-    const matchedNode = stageNodes.find((n) => (n.label.trim() || 'Stage') === name);
+    const matchedNode = allTrackableNodes.find((n) => (n.label.trim() || 'Stage') === name);
     return {
       id: `stage-${idx + 1}`,
       nodeId: matchedNode?.id,
@@ -252,24 +266,41 @@ export async function executeLocalSandbox(
       try {
         await Promise.all(
           currentWave.map(async (node) => {
-            const state =
-              stateByNodeId.get(node.id) ??
-              stateByName.get(node.label.trim()) ??
-              stageStates[stateIdx++];
-            if (!state) return;
+            const att = attachments.get(node.id);
+            const isMultiTaskHub = node.type === 'stage_hub' && (att?.tasks.length ?? 0) >= 2;
+            const state = isMultiTaskHub
+              ? undefined
+              : stateByNodeId.get(node.id) ??
+                stateByName.get(node.label.trim()) ??
+                stageStates[stateIdx++];
+            if (!isMultiTaskHub && !state) return;
+
+            const markSkipped = (reasonLog: string) => {
+              if (isMultiTaskHub && att) {
+                for (const task of att.tasks) {
+                  const ts = stateByNodeId.get(task.id) ?? stateByName.get(task.label.trim());
+                  if (ts) {
+                    ts.status = 'skipped';
+                    ts.logs = reasonLog;
+                  }
+                }
+                callbacks.onLog(`\n--- Stage Hub: ${node.label} ---\n${reasonLog}`);
+                callbacks.onStagesUpdate([...stageStates]);
+              } else if (state) {
+                state.status = 'skipped';
+                state.logs = reasonLog;
+                callbacks.onLog(`\n--- Stage: ${state.name} ---\n${reasonLog}`);
+                callbacks.onStagesUpdate([...stageStates]);
+              }
+            };
 
             if (pipelineFailed || signal.aborted || waveAbort.signal.aborted) {
-              state.status = 'skipped';
-              callbacks.onStagesUpdate([...stageStates]);
+              markSkipped('[Skipped] Upstream failure or abort.\n');
               return;
             }
 
             if (node.disabled) {
-              state.status = 'skipped';
-              const skipMsg = `[Skipped] "${state.name}" is disabled in Studio.\n`;
-              state.logs = skipMsg;
-              callbacks.onLog(`\n--- Stage: ${state.name} ---\n${skipMsg}`);
-              callbacks.onStagesUpdate([...stageStates]);
+              markSkipped(`[Skipped] "${node.label}" is disabled in Studio.\n`);
               return;
             }
 
@@ -278,53 +309,145 @@ export async function executeLocalSandbox(
               effectiveBranches.length > 0 &&
               !effectiveBranches.some((pattern) => matchesBranchPattern(activeBranch, pattern))
             ) {
-              state.status = 'skipped';
-              const skipMsg = `[Skipped] "${state.name}" requires branch [${effectiveBranches.join(', ')}] (current: '${activeBranch}').\n`;
-              state.logs = skipMsg;
-              callbacks.onLog(`\n--- Stage: ${state.name} ---\n${skipMsg}`);
-              callbacks.onStagesUpdate([...stageStates]);
+              markSkipped(
+                `[Skipped] "${node.label}" requires branch [${effectiveBranches.join(', ')}] (current: '${activeBranch}').\n`
+              );
               return;
             }
 
             if (node.whenEnv?.trim() && activeTargetEnv !== node.whenEnv.trim()) {
-              state.status = 'skipped';
-              const skipMsg = `[Skipped] "${state.name}" requires TARGET_ENV == '${node.whenEnv}' (current: '${activeTargetEnv || 'unset'}').\n`;
-              state.logs = skipMsg;
-              callbacks.onLog(`\n--- Stage: ${state.name} ---\n${skipMsg}`);
-              callbacks.onStagesUpdate([...stageStates]);
+              markSkipped(
+                `[Skipped] "${node.label}" requires TARGET_ENV == '${node.whenEnv}' (current: '${activeTargetEnv || 'unset'}').\n`
+              );
               return;
             }
+            const stageEnv: Record<string, string> = { ...envMap };
+            for (const item of [...(node.stageEnvironment ?? []), ...(att?.envVars ?? [])]) {
+              if (item.key.trim()) {
+                stageEnv[item.key.trim()] = item.value;
+              }
+            }
+            const credList = [
+              ...(att?.credentials ?? []),
+              ...(node.credentialsId?.trim()
+                ? [
+                    {
+                      envVar: node.credentialsVar?.trim() || 'DEPLOY_CREDS',
+                      credentialsId: node.credentialsId.trim(),
+                    },
+                  ]
+                : []),
+            ];
+            for (const cred of credList) {
+              const cleanVar = cred.envVar.trim().replace(/[^A-Za-z0-9_]/g, '_') || 'DEPLOY_CREDS';
+              stageEnv[cleanVar] = `***sandbox-credential(${cred.credentialsId})***`;
+            }
+
+            // If this is a Stage Hub with 2+ attached parallel sub-task nodes, run them concurrently
+            if (node.type === 'stage_hub' && att && att.tasks.length >= 2) {
+              const hubFailFast =
+                typeof node.config?.failFast === 'boolean'
+                  ? (node.config.failFast as boolean)
+                  : Boolean(graph.settings.parallelFailFast);
+              callbacks.onLog(
+                `\n==> Stage Hub "${node.label}" executing ${att.tasks.length} sub-tasks` +
+                  (hubFailFast ? ' (failFast: true)' : '') +
+                  '\n'
+              );
+              for (const cred of credList) {
+                callbacks.onLog(
+                  `[credentials] Bound '${cred.credentialsId}' to ${cred.envVar} (masked)\n`
+                );
+              }
+              const hubAbort = new AbortController();
+              const linkAbort = () => hubAbort.abort();
+              waveAbort.signal.addEventListener('abort', linkAbort, { once: true });
+              try {
+                await Promise.all(
+                  att.tasks.map(async (task) => {
+                    const taskState =
+                      stateByNodeId.get(task.id) ?? stateByName.get(task.label.trim());
+                    if (!taskState) return;
+                    if (pipelineFailed || hubAbort.signal.aborted) {
+                      taskState.status = 'skipped';
+                      callbacks.onStagesUpdate([...stageStates]);
+                      return;
+                    }
+                    taskState.status = 'running';
+                    taskState.startedAt = new Date().toISOString();
+                    callbacks.onStagesUpdate([...stageStates]);
+                    callbacks.onLog(`\n--- Sub-Task: ${taskState.name} ---\n`);
+                    const tStart = Date.now();
+                    const tAction = resolveSandboxAction(task, dryRun);
+                    const appendTaskLog = (txt: string) => {
+                      taskState.logs = (taskState.logs ?? '') + txt;
+                      callbacks.onLog(txt);
+                    };
+                    if (tAction.kind === 'simulated') {
+                      await new Promise((r) => setTimeout(r, 200));
+                      appendTaskLog(`${tAction.summary}\n`);
+                      taskState.status = 'success';
+                    } else {
+                      const tCwd =
+                        tAction.cwd && tAction.cwd !== '.'
+                          ? path.resolve(workspaceDir, tAction.cwd)
+                          : workspaceDir;
+                      await fs.mkdir(tCwd, { recursive: true });
+                      appendTaskLog(`+ ${tAction.cmd}\n`);
+                      const code = await runShellCommand(
+                        tAction.cmd,
+                        tCwd,
+                        stageEnv,
+                        hubAbort.signal,
+                        appendTaskLog
+                      );
+                      if (signal.aborted) {
+                        aborted = true;
+                        taskState.status = 'failed';
+                      } else if (hubAbort.signal.aborted) {
+                        taskState.status = 'skipped';
+                        appendTaskLog('\n[FAIL-FAST] Sub-task aborted by sibling failure.\n');
+                      } else if (code !== 0) {
+                        taskState.status = 'failed';
+                        if (task.onError !== 'continue') {
+                          pipelineFailed = true;
+                          appendTaskLog(`\n[ERROR] Sub-task "${taskState.name}" exited ${code}\n`);
+                          if (hubFailFast) hubAbort.abort();
+                        }
+                      } else {
+                        taskState.status = 'success';
+                      }
+                    }
+                    taskState.finishedAt = new Date().toISOString();
+                    taskState.durationMs = Date.now() - tStart;
+                    callbacks.onStagesUpdate([...stageStates]);
+                  })
+                );
+              } finally {
+                waveAbort.signal.removeEventListener('abort', linkAbort);
+              }
+              return;
+            }
+
+            if (!state) return;
 
             const appendStageLog = (text: string) => {
               state.logs = (state.logs ?? '') + text;
               callbacks.onLog(text);
             };
 
-            const stageEnv: Record<string, string> = { ...envMap };
-            for (const item of node.stageEnvironment ?? []) {
-              if (item.key.trim()) {
-                stageEnv[item.key.trim()] = item.value;
-              }
-            }
-            if (node.credentialsId?.trim()) {
-              const credVar =
-                (node.credentialsVar?.trim() || 'DEPLOY_CREDS').replace(/[^A-Za-z0-9_]/g, '_') ||
-                'DEPLOY_CREDS';
-              stageEnv[credVar] = `***sandbox-credential(${node.credentialsId.trim()})***`;
-            }
-
             state.status = 'running';
             state.startedAt = new Date().toISOString();
             callbacks.onStagesUpdate([...stageStates]);
             callbacks.onLog(`\n--- Stage: ${state.name} ---\n`);
-            if (node.credentialsId?.trim()) {
-              appendStageLog(
-                `[credentials] Bound '${node.credentialsId.trim()}' to ${node.credentialsVar?.trim() || 'DEPLOY_CREDS'} (masked)\n`
-              );
+            for (const cred of credList) {
+              appendStageLog(`[credentials] Bound '${cred.credentialsId}' to ${cred.envVar} (masked)\n`);
             }
 
+            const execNode =
+              node.type === 'stage_hub' && att?.tasks.length === 1 ? att.tasks[0] : node;
             const startMs = Date.now();
-            const action = resolveSandboxAction(node, dryRun);
+            const action = resolveSandboxAction(execNode, dryRun);
 
             if (action.kind === 'simulated') {
               await new Promise((r) => setTimeout(r, 250));

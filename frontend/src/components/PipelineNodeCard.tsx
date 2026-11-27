@@ -39,6 +39,11 @@ export interface PipelineFlowNodeData extends Record<string, unknown> {
   onToggleDisableNode?: (id: string) => void;
   onTestNode?: (id: string) => void;
   onQuickAddAfter?: (id: string, clientX: number, clientY: number) => void;
+  onQuickAddSubNode?: (
+    hubId: string,
+    subType: 'sub_env' | 'sub_creds' | 'sub_task',
+    sourceHandle: string
+  ) => void;
 }
 
 /**
@@ -48,6 +53,18 @@ function getCompactSubLabel(nodeData: PipelineFlowNodeData): string {
   const cfg = nodeData.config ?? {};
   const str = (k: string) => (typeof cfg[k] === 'string' ? (cfg[k] as string).trim() : '');
 
+  if (nodeData.blockType === 'stage_hub') {
+    return str('subtitle') || 'Orchestrator';
+  }
+  if (nodeData.blockType === 'sub_env') {
+    return str('targetEnv') || str('dockerImage') || 'Stage Env';
+  }
+  if (nodeData.blockType === 'sub_creds') {
+    return str('credentialsId') || str('envVar') || 'Credentials';
+  }
+  if (nodeData.blockType === 'sub_task') {
+    return str('command') || 'Sub-task';
+  }
   if (nodeData.blockType === 'trigger_multibranch') {
     const inc = str('branchIncludes');
     return inc && inc !== '*' ? inc : 'all branches';
@@ -76,7 +93,254 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
 
   const isTrigger = nodeData.blockType.startsWith('trigger_');
   const isPost = nodeData.blockType === 'post_action';
+  const isHub = nodeData.blockType === 'stage_hub';
+  const isSubNode =
+    nodeData.blockType === 'sub_env' ||
+    nodeData.blockType === 'sub_creds' ||
+    nodeData.blockType === 'sub_task';
 
+  const quickToolbar = (
+    <div className="node-quick-toolbar nodrag nopan">
+      {!isSubNode && (
+        <button
+          type="button"
+          title="Test this step"
+          onClick={(e) => {
+            e.stopPropagation();
+            nodeData.onTestNode?.(id);
+          }}
+        >
+          <Play size={11} />
+        </button>
+      )}
+      <button
+        type="button"
+        title={nodeData.disabled ? 'Enable block' : 'Disable (skip) block'}
+        onClick={(e) => {
+          e.stopPropagation();
+          nodeData.onToggleDisableNode?.(id);
+        }}
+      >
+        <Power size={11} />
+      </button>
+      <button
+        type="button"
+        title="Duplicate block"
+        onClick={(e) => {
+          e.stopPropagation();
+          nodeData.onDuplicateNode?.(id);
+        }}
+      >
+        <Copy size={11} />
+      </button>
+      <button
+        type="button"
+        title="Remove block"
+        onClick={(e) => {
+          e.stopPropagation();
+          nodeData.onDeleteNode(id);
+        }}
+      >
+        <Trash2 size={11} />
+      </button>
+    </div>
+  );
+
+  // 1. n8n AI-Agent-style Wide Orchestrator Hub Node (with 3 bottom diamond attachment ports)
+  if (isHub) {
+    return (
+      <div
+        className={`flow-node-card n8n-hub-node ${selected ? 'selected' : ''} ${
+          nodeData.hasError ? 'has-error' : ''
+        } ${nodeData.disabled ? 'is-disabled' : ''}`}
+        title={`${nodeData.label} — Orchestrator Stage`}
+      >
+        {quickToolbar}
+        <Handle
+          type="target"
+          position={Position.Left}
+          className="jdd-handle jdd-handle-target"
+          style={{ width: 13, height: 13, background: 'var(--primary)', border: '2px solid var(--card)' }}
+        />
+        <Handle
+          type="source"
+          position={Position.Right}
+          className="jdd-handle jdd-handle-source"
+          style={{ width: 13, height: 13, background: 'var(--success)', border: '2px solid var(--card)' }}
+        />
+
+        <div className="n8n-hub-content">
+          <div
+            className="n8n-hero-icon-wrap n8n-hub-icon"
+            style={{
+              color,
+              background: `color-mix(in oklch, ${color} 15%, transparent)`,
+              borderColor: `color-mix(in oklch, ${color} 32%, transparent)`,
+            }}
+          >
+            <BlockIcon name={def?.icon ?? 'Cpu'} size={24} />
+          </div>
+          <div className="n8n-hub-text">
+            <div className="n8n-hub-title">{nodeData.label}</div>
+            <div className="n8n-hub-sub">{subLabel}</div>
+          </div>
+        </div>
+
+        {(nodeData.stageStatus || (nodeData.hasError && !nodeData.disabled)) && (
+          <span className="n8n-corner-badge n8n-corner-tr">
+            {nodeData.stageStatus === 'running' && (
+              <Loader2 size={13} className="spin" style={{ color: 'var(--primary)' }} />
+            )}
+            {nodeData.stageStatus === 'success' && (
+              <CheckCircle2 size={13} style={{ color: 'var(--success)' }} />
+            )}
+            {nodeData.stageStatus === 'failed' && (
+              <XCircle size={13} style={{ color: 'var(--danger)' }} />
+            )}
+            {nodeData.hasError && !nodeData.stageStatus && !nodeData.disabled && (
+              <AlertCircle size={13} style={{ color: 'var(--danger)' }} />
+            )}
+          </span>
+        )}
+
+        {/* Bottom Diamond Sub-Node Ports: Env | Creds | Tasks* */}
+        <Handle
+          id="sub-env"
+          type="source"
+          position={Position.Bottom}
+          className="jdd-diamond-handle"
+          style={{ left: '22%' }}
+          title="Attach Stage Env / Docker Sub-Node"
+        />
+        <span className="n8n-port-label" style={{ left: '22%' }}>
+          Env
+          <button
+            type="button"
+            className="n8n-port-plus nodrag nopan"
+            title="Attach Stage Env / Docker sub-node"
+            onClick={(e) => {
+              e.stopPropagation();
+              nodeData.onQuickAddSubNode?.(id, 'sub_env', 'sub-env');
+            }}
+          >
+            +
+          </button>
+        </span>
+
+        <Handle
+          id="sub-creds"
+          type="source"
+          position={Position.Bottom}
+          className="jdd-diamond-handle"
+          style={{ left: '50%' }}
+          title="Attach Stage Credentials Sub-Node"
+        />
+        <span className="n8n-port-label" style={{ left: '50%' }}>
+          Creds
+          <button
+            type="button"
+            className="n8n-port-plus nodrag nopan"
+            title="Attach Stage Credentials sub-node"
+            onClick={(e) => {
+              e.stopPropagation();
+              nodeData.onQuickAddSubNode?.(id, 'sub_creds', 'sub-creds');
+            }}
+          >
+            +
+          </button>
+        </span>
+
+        <Handle
+          id="sub-tasks"
+          type="source"
+          position={Position.Bottom}
+          className="jdd-diamond-handle"
+          style={{ left: '78%' }}
+          title="Attach Parallel Sub-Task(s)"
+        />
+        <span className="n8n-port-label" style={{ left: '78%' }}>
+          Tasks<span style={{ color: 'var(--destructive)' }}>*</span>
+          <button
+            type="button"
+            className="n8n-port-plus nodrag nopan"
+            title="Attach Parallel Sub-Task sub-node"
+            onClick={(e) => {
+              e.stopPropagation();
+              nodeData.onQuickAddSubNode?.(id, 'sub_task', 'sub-tasks');
+            }}
+          >
+            +
+          </button>
+        </span>
+
+        <button
+          type="button"
+          className="node-add-next-btn nodrag nopan"
+          title="Add next block"
+          onClick={(e) => {
+            e.stopPropagation();
+            nodeData.onQuickAddAfter?.(id, e.clientX, e.clientY);
+          }}
+        >
+          <Plus size={11} />
+        </button>
+      </div>
+    );
+  }
+
+  // 2. Circular Sub-Node Card (`sub_env`, `sub_creds`, `sub_task`) with Top Diamond Port
+  if (isSubNode) {
+    return (
+      <div
+        className={`flow-node-card n8n-circle-subnode ${selected ? 'selected' : ''} ${
+          nodeData.hasError ? 'has-error' : ''
+        } ${nodeData.disabled ? 'is-disabled' : ''}`}
+        title={`${nodeData.label} — ${subLabel}`}
+      >
+        {quickToolbar}
+        <Handle
+          id="sub-in"
+          type="target"
+          position={Position.Top}
+          className="jdd-diamond-handle jdd-diamond-top"
+        />
+
+        {(nodeData.stageStatus || (nodeData.hasError && !nodeData.disabled)) && (
+          <span className="n8n-corner-badge n8n-corner-tr" style={{ top: -2, right: -2 }}>
+            {nodeData.stageStatus === 'running' && (
+              <Loader2 size={13} className="spin" style={{ color: 'var(--primary)' }} />
+            )}
+            {nodeData.stageStatus === 'success' && (
+              <CheckCircle2 size={13} style={{ color: 'var(--success)' }} />
+            )}
+            {nodeData.stageStatus === 'failed' && (
+              <XCircle size={13} style={{ color: 'var(--danger)' }} />
+            )}
+            {nodeData.hasError && !nodeData.stageStatus && !nodeData.disabled && (
+              <AlertCircle size={13} style={{ color: 'var(--danger)' }} />
+            )}
+          </span>
+        )}
+
+        <div
+          className="n8n-circle-inner"
+          style={{
+            color,
+            background: `color-mix(in oklch, ${color} 14%, transparent)`,
+          }}
+        >
+          <BlockIcon name={def?.icon ?? 'Terminal'} size={26} />
+        </div>
+
+        <div className="n8n-node-caption">
+          <div className="n8n-node-title">{nodeData.label}</div>
+          {subLabel && <div className="n8n-node-sub">{subLabel}</div>}
+        </div>
+      </div>
+    );
+  }
+
+  // 3. Standard Icon-First n8n Tile (Triggers & Actions)
   const triggerBranchLabel =
     nodeData.blockType === 'trigger_git_poll'
       ? typeof nodeData.config?.branchPattern === 'string'
@@ -88,7 +352,8 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
           : ''
         : '';
 
-  const branchBadge = nodeData.whenBranch?.trim() || (triggerBranchLabel !== '*' ? triggerBranchLabel : '');
+  const branchBadge =
+    nodeData.whenBranch?.trim() || (triggerBranchLabel !== '*' ? triggerBranchLabel : '');
   const hasCreds = Boolean(nodeData.credentialsId?.trim());
   const hasContinueOnError = nodeData.onError === 'continue';
 
@@ -99,49 +364,7 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
       } ${nodeData.hasError ? 'has-error' : ''} ${nodeData.disabled ? 'is-disabled' : ''}`}
       title={`${nodeData.label}${def ? ` — ${def.title}` : ''}`}
     >
-      {/* n8n-style floating quick action toolbar on hover/selection */}
-      <div className="node-quick-toolbar nodrag nopan">
-        <button
-          type="button"
-          title="Test this step"
-          onClick={(e) => {
-            e.stopPropagation();
-            nodeData.onTestNode?.(id);
-          }}
-        >
-          <Play size={11} />
-        </button>
-        <button
-          type="button"
-          title={nodeData.disabled ? 'Enable block' : 'Disable (skip) block'}
-          onClick={(e) => {
-            e.stopPropagation();
-            nodeData.onToggleDisableNode?.(id);
-          }}
-        >
-          <Power size={11} />
-        </button>
-        <button
-          type="button"
-          title="Duplicate block"
-          onClick={(e) => {
-            e.stopPropagation();
-            nodeData.onDuplicateNode?.(id);
-          }}
-        >
-          <Copy size={11} />
-        </button>
-        <button
-          type="button"
-          title="Remove block"
-          onClick={(e) => {
-            e.stopPropagation();
-            nodeData.onDeleteNode(id);
-          }}
-        >
-          <Trash2 size={11} />
-        </button>
-      </div>
+      {quickToolbar}
 
       {!isTrigger && (
         <Handle
@@ -152,14 +375,12 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
         />
       )}
 
-      {/* Corner Top-Left Indicator: Trigger Zap */}
       {isTrigger && (
         <span className="n8n-corner-badge n8n-corner-tl" title="Pipeline Trigger">
           <Zap size={11} fill="currentColor" />
         </span>
       )}
 
-      {/* Corner Top-Right Indicator: Execution / Validation Status */}
       {(nodeData.stageStatus || (nodeData.hasError && !nodeData.disabled)) && (
         <span className="n8n-corner-badge n8n-corner-tr">
           {nodeData.stageStatus === 'running' && (
@@ -180,7 +401,6 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
         </span>
       )}
 
-      {/* Center Hero Icon */}
       <div
         className="n8n-hero-icon-wrap"
         style={{
@@ -192,7 +412,6 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
         <BlockIcon name={def?.icon ?? 'Terminal'} size={30} />
       </div>
 
-      {/* Bottom Corner Micro-Icons (branch, credentials, continue-on-error, duration) */}
       {(branchBadge || hasCreds || hasContinueOnError || nodeData.stageDurationMs !== undefined) && (
         <div className="n8n-micro-badges">
           {branchBadge && (
@@ -221,7 +440,6 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
         </div>
       )}
 
-      {/* Minimal External Caption Below Tile (does not shift handles!) */}
       <div className="n8n-node-caption">
         <div className="n8n-node-title">{nodeData.label}</div>
         {subLabel && <div className="n8n-node-sub">{subLabel}</div>}

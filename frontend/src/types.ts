@@ -22,7 +22,11 @@ export type BlockType =
   | 'archive_artifacts'
   | 'approval_gate'
   | 'notify_webhook'
-  | 'post_action';
+  | 'post_action'
+  | 'stage_hub'
+  | 'sub_env'
+  | 'sub_creds'
+  | 'sub_task';
 
 export interface PipelineSettings {
   agent: {
@@ -58,6 +62,8 @@ export interface PipelineEdge {
   id: string;
   source: string;
   target: string;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
   label?: string;
 }
 

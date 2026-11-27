@@ -555,6 +555,140 @@ export const BLOCK_CATALOG: BlockDefinition[] = [
       },
     ],
   },
+  {
+    type: 'stage_hub',
+    category: 'control',
+    title: 'Stage Orchestrator (Hub)',
+    shortDescription:
+      'n8n-style wide hub node with bottom ports to attach Stage Env/Docker, Credentials, and Parallel Tasks.',
+    beginnerTip:
+      'Wire this hub in your main horizontal flow, then plug Env, Credentials, and multiple Parallel Tasks cleanly underneath via dashed wires.',
+    icon: 'Cpu',
+    color: '#8b5cf6',
+    defaultConfig: {
+      subtitle: 'Orchestrator Stage',
+      failFast: true,
+    },
+    fields: [
+      {
+        key: 'subtitle',
+        label: 'Role Subtitle',
+        type: 'text',
+        placeholder: 'e.g. Quality Checks or Deploy Agent',
+        helpText: 'Short subtitle displayed inside the wide hub node.',
+      },
+      {
+        key: 'failFast',
+        label: 'Abort Sibling Sub-Tasks on Failure (failFast)',
+        type: 'boolean',
+        helpText: 'Adds failFast true when 2+ parallel sub-tasks are attached below.',
+      },
+    ],
+  },
+  {
+    type: 'sub_env',
+    category: 'control',
+    title: 'Stage Env / Docker (Sub-Node)',
+    shortDescription:
+      'Circular sub-node attached to a Stage Hub bottom port to inject isolated env vars & Docker agent.',
+    beginnerTip:
+      'Connect from the hub Env port: injects stage-scoped environment variables and an optional Docker image override.',
+    icon: 'SlidersHorizontal',
+    color: '#0ea5e9',
+    defaultConfig: {
+      targetEnv: 'staging',
+      dockerImage: '',
+      extraVars: '',
+    },
+    fields: [
+      {
+        key: 'targetEnv',
+        label: 'TARGET_ENV Value',
+        type: 'text',
+        placeholder: 'e.g. dev, qa, staging, prod',
+        helpText: 'Sets TARGET_ENV inside the parent stage environment block.',
+      },
+      {
+        key: 'dockerImage',
+        label: 'Stage Docker Image (Optional)',
+        type: 'text',
+        placeholder: 'e.g. node:22-alpine',
+        helpText: 'Overrides execution agent container just for the attached parent stage.',
+      },
+      {
+        key: 'extraVars',
+        label: 'Extra Variables (KEY=value per line)',
+        type: 'textarea',
+        placeholder: 'CORS_ORIGIN=https://staging.cheybuild.dev\nLOG_LEVEL=info',
+        helpText: 'Additional stage-scoped key=value pairs injected into the parent stage.',
+      },
+    ],
+  },
+  {
+    type: 'sub_creds',
+    category: 'control',
+    title: 'Stage Credentials (Sub-Node)',
+    shortDescription:
+      'Circular sub-node binding Jenkins credentials() safely inside the attached parent stage.',
+    beginnerTip:
+      'Connect to the hub Creds port to bind isolated Jenkins secret credentials only for that stage.',
+    icon: 'KeyRound',
+    color: '#f59e0b',
+    defaultConfig: {
+      envVar: 'DEPLOY_CREDS',
+      credentialsId: 'cheybuild-staging-creds',
+    },
+    fields: [
+      {
+        key: 'envVar',
+        label: 'Environment Variable',
+        type: 'text',
+        placeholder: 'DEPLOY_CREDS',
+        helpText: 'Variable name bound inside stage environment { ... }.',
+        required: true,
+      },
+      {
+        key: 'credentialsId',
+        label: 'Jenkins Credentials ID',
+        type: 'text',
+        placeholder: 'e.g. cheybuild-prod-creds',
+        helpText: 'Exact Credential ID stored in Jenkins Credentials Manager.',
+        required: true,
+      },
+    ],
+  },
+  {
+    type: 'sub_task',
+    category: 'test',
+    title: 'Parallel Sub-Task (Sub-Node)',
+    shortDescription:
+      'Circular task sub-node attached below a Stage Orchestrator (runs in parallel when 2+ are attached).',
+    beginnerTip:
+      'Plug multiple Parallel Sub-Tasks into a Stage Hub Tasks* port (like n8n Tools) to run checks or deploys simultaneously!',
+    icon: 'CheckSquare',
+    color: '#10b981',
+    defaultConfig: {
+      command: 'echo "Running sub-task step..."',
+      workingDir: '.',
+    },
+    fields: [
+      {
+        key: 'command',
+        label: 'Shell Command',
+        type: 'textarea',
+        placeholder: 'npm test',
+        helpText: 'Command executed inside this sub-task branch.',
+        required: true,
+      },
+      {
+        key: 'workingDir',
+        label: 'Working Directory',
+        type: 'text',
+        placeholder: '.',
+        helpText: 'Folder where the command executes.',
+      },
+    ],
+  },
 ];
 
 export const BLOCK_MAP = new Map<string, BlockDefinition>(

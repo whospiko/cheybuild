@@ -87,6 +87,15 @@ const DEFAULT_SETTINGS: PipelineSettings = {
   parallelFailFast: false,
 };
 
+function isSubAttachmentEdge(edge: {
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+}): boolean {
+  return Boolean(
+    edge.sourceHandle?.startsWith('sub-') || edge.targetHandle === 'sub-in'
+  );
+}
+
 function toFlowEdges(
   graphEdges: PipelineGraph['edges'],
   handlers?: {
@@ -94,15 +103,29 @@ function toFlowEdges(
     onDeleteEdge?: PipelineEdgeData['onDeleteEdge'];
   }
 ): Edge[] {
-  return graphEdges.map((e) => ({
-    id: e.id,
-    source: e.source,
-    target: e.target,
-    type: 'pipelineEdge',
-    animated: true,
-    style: { stroke: 'var(--primary)', strokeWidth: 2.5 },
-    data: handlers ?? {},
-  }));
+  return graphEdges.map((e) => {
+    const isSub = isSubAttachmentEdge(e);
+    return {
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      sourceHandle: e.sourceHandle ?? undefined,
+      targetHandle: e.targetHandle ?? undefined,
+      type: 'pipelineEdge',
+      animated: !isSub,
+      style: isSub
+        ? {
+            stroke: 'color-mix(in oklch, var(--muted-foreground) 72%, transparent)',
+            strokeWidth: 2,
+            strokeDasharray: '6 5',
+          }
+        : { stroke: 'var(--primary)', strokeWidth: 2.5 },
+      data: {
+        ...(handlers ?? {}),
+        isSubEdge: isSub,
+      },
+    };
+  });
 }
 
 /** Forces handleBounds measurement after graph loads or StrictMode remounts so edges always render. */
@@ -366,10 +389,17 @@ export function App() {
       onDuplicateNode: handleDuplicateNode,
       onToggleDisableNode: handleToggleDisableNode,
       onQuickAddAfter: handleQuickAddAfterPrompt,
+      onQuickAddSubNode: (hubId: string, subType: 'sub_env' | 'sub_creds' | 'sub_task', sourceHandle: string) => {
+        quickAddSubNodeRef.current(hubId, subType, sourceHandle);
+      },
       onTestNode: (id: string) => testNodeRef.current(id),
     }),
     [handleDeleteNode, handleDuplicateNode, handleQuickAddAfterPrompt, handleToggleDisableNode]
   );
+
+  const quickAddSubNodeRef = useRef<
+    (hubId: string, subType: 'sub_env' | 'sub_creds' | 'sub_task', sourceHandle: string) => void
+  >(() => {});
 
   const applyGraphToCanvas = useCallback(
     (graph: PipelineGraph, currentCatalog: Map<BlockType, BlockDefinition>) => {
@@ -446,6 +476,8 @@ export function App() {
         id: e.id,
         source: e.source,
         target: e.target,
+        sourceHandle: e.sourceHandle ?? undefined,
+        targetHandle: e.targetHandle ?? undefined,
       })),
     };
   }, [edges, nodes, settings]);
@@ -748,15 +780,29 @@ export function App() {
   };
 
   const connectNodesCleanly = useCallback(
-    (source: string, target: string) => {
+    (
+      source: string,
+      target: string,
+      sourceHandle: string | null = null,
+      targetHandle: string | null = null
+    ) => {
       if (!source || !target || source === target) return;
       const srcNode = nodesRef.current.find((n) => n.id === source);
       const tgtNode = nodesRef.current.find((n) => n.id === target);
       if (srcNode?.data.blockType === 'post_action') return;
       if (tgtNode?.data.blockType.startsWith('trigger_')) return;
 
+      const isSub =
+        isSubAttachmentEdge({ sourceHandle, targetHandle }) ||
+        tgtNode?.data.blockType === 'sub_env' ||
+        tgtNode?.data.blockType === 'sub_creds' ||
+        tgtNode?.data.blockType === 'sub_task';
+
       const alreadyExists = edgesRef.current.some(
-        (e) => e.source === source && e.target === target
+        (e) =>
+          e.source === source &&
+          e.target === target &&
+          (e.sourceHandle ?? null) === sourceHandle
       );
       if (alreadyExists) return;
 
@@ -766,14 +812,21 @@ export function App() {
           {
             source,
             target,
-            sourceHandle: null,
-            targetHandle: null,
+            sourceHandle: isSub ? sourceHandle ?? 'sub-tasks' : sourceHandle,
+            targetHandle: isSub ? targetHandle ?? 'sub-in' : targetHandle,
             type: 'pipelineEdge',
-            animated: true,
-            style: { stroke: 'var(--primary)', strokeWidth: 2.5 },
+            animated: !isSub,
+            style: isSub
+              ? {
+                  stroke: 'color-mix(in oklch, var(--muted-foreground) 72%, transparent)',
+                  strokeWidth: 2,
+                  strokeDasharray: '6 5',
+                }
+              : { stroke: 'var(--primary)', strokeWidth: 2.5 },
             data: {
               onInsertBetween: handleInsertBetweenPrompt,
               onDeleteEdge: handleDeleteEdge,
+              isSubEdge: isSub,
             },
           },
           eds
@@ -788,16 +841,43 @@ export function App() {
     (connection: Connection) => {
       if (!connection.source || !connection.target) return;
       const start = connectingStartRef.current;
-      // If user dragged or click-connected from a blue target handle to a green source handle, normalize forward
+      // If user dragged or click-connected from a target handle to a source handle, normalize forward
       if (start?.handleType === 'target' && start.nodeId === connection.source) {
-        connectNodesCleanly(connection.target, connection.source);
+        connectNodesCleanly(
+          connection.target,
+          connection.source,
+          connection.targetHandle ?? null,
+          connection.sourceHandle ?? null
+        );
       } else {
-        connectNodesCleanly(connection.source, connection.target);
+        connectNodesCleanly(
+          connection.source,
+          connection.target,
+          connection.sourceHandle ?? null,
+          connection.targetHandle ?? null
+        );
       }
       connectingStartRef.current = null;
     },
     [connectNodesCleanly]
   );
+
+  quickAddSubNodeRef.current = (hubId, subType, sourceHandle) => {
+    const hub = nodesRef.current.find((n) => n.id === hubId);
+    if (!hub) return;
+    const siblingCount = edgesRef.current.filter(
+      (e) => e.source === hubId && (e.sourceHandle ?? '') === sourceHandle
+    ).length;
+    const baseOffsetX =
+      sourceHandle === 'sub-env' ? -60 : sourceHandle === 'sub-creds' ? 80 : 185 + siblingCount * 110;
+    const newId = addBlockAtPosition(subType, {
+      x: hub.position.x + baseOffsetX,
+      y: hub.position.y + 160,
+    });
+    if (newId) {
+      connectNodesCleanly(hubId, newId, sourceHandle, 'sub-in');
+    }
+  };
 
   const moveEdgeEndpoint = useCallback(
     (oldEdge: Edge, nextSource: string, nextTarget: string) => {

@@ -14,6 +14,89 @@ const TRIGGER_TYPES = new Set([
   'trigger_multibranch',
 ]);
 const POST_TYPES = new Set(['post_action']);
+export const SUB_NODE_TYPES = new Set(['sub_env', 'sub_creds', 'sub_task']);
+
+export interface StageAttachments {
+  envVars: Array<{ key: string; value: string }>;
+  dockerImage?: string;
+  credentials: Array<{ envVar: string; credentialsId: string }>;
+  tasks: PipelineNode[];
+}
+
+/**
+ * Collects circular sub-nodes (`sub_env`, `sub_creds`, `sub_task`) wired to parent
+ * hubs/stages (regardless of drag direction) without duplicating graph parsing.
+ */
+export function collectStageAttachments(
+  nodes: PipelineNode[],
+  edges: PipelineEdge[]
+): { attachments: Map<string, StageAttachments>; attachedSubIds: Set<string> } {
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const attachments = new Map<string, StageAttachments>();
+  const attachedSubIds = new Set<string>();
+
+  const ensure = (parentId: string): StageAttachments => {
+    let entry = attachments.get(parentId);
+    if (!entry) {
+      entry = { envVars: [], credentials: [], tasks: [] };
+      attachments.set(parentId, entry);
+    }
+    return entry;
+  };
+
+  for (const edge of edges) {
+    const src = nodeById.get(edge.source);
+    const tgt = nodeById.get(edge.target);
+    if (!src || !tgt) continue;
+
+    let parent: PipelineNode | null = null;
+    let sub: PipelineNode | null = null;
+    if (SUB_NODE_TYPES.has(tgt.type) && !SUB_NODE_TYPES.has(src.type)) {
+      parent = src;
+      sub = tgt;
+    } else if (SUB_NODE_TYPES.has(src.type) && !SUB_NODE_TYPES.has(tgt.type)) {
+      parent = tgt;
+      sub = src;
+    }
+    if (!parent || !sub) continue;
+
+    attachedSubIds.add(sub.id);
+    if (sub.disabled) continue;
+    const entry = ensure(parent.id);
+    const cfg = sub.config ?? {};
+
+    if (sub.type === 'sub_env') {
+      const tEnv = asStr(cfg.targetEnv, '').trim();
+      if (tEnv) entry.envVars.push({ key: 'TARGET_ENV', value: tEnv });
+      const img = asStr(cfg.dockerImage, '').trim();
+      if (img) entry.dockerImage = img;
+      const rawExtra = asStr(cfg.extraVars, '');
+      for (const line of rawExtra.split(/\r?\n/)) {
+        const clean = line.trim();
+        if (!clean || clean.startsWith('#')) continue;
+        const eq = clean.indexOf('=');
+        if (eq > 0) {
+          entry.envVars.push({
+            key: clean.slice(0, eq).trim(),
+            value: clean.slice(eq + 1).trim(),
+          });
+        }
+      }
+    } else if (sub.type === 'sub_creds') {
+      const credentialsId = asStr(cfg.credentialsId, '').trim();
+      const envVar = asStr(cfg.envVar, 'DEPLOY_CREDS').trim() || 'DEPLOY_CREDS';
+      if (credentialsId) entry.credentials.push({ envVar, credentialsId });
+    } else if (sub.type === 'sub_task') {
+      entry.tasks.push(sub);
+    }
+  }
+
+  for (const entry of attachments.values()) {
+    entry.tasks.sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y);
+  }
+
+  return { attachments, attachedSubIds };
+}
 
 /**
  * Computes effective `when { branch ... }` patterns for each stage node, combining
@@ -310,6 +393,12 @@ function renderStageSteps(node: PipelineNode, indent: string): string[] {
       return [`${indent}echo "${escapeGroovyDouble(message)}"`];
     }
 
+    case 'sub_task': {
+      const command = asStr(cfg.command, 'echo "Running sub-task step..."');
+      const workingDir = asStr(cfg.workingDir, '.');
+      return renderShellStep(command, workingDir, indent);
+    }
+
     default:
       return [`${indent}echo 'Running ${escapeGroovySingle(node.label)}'`];
   }
@@ -446,11 +535,27 @@ export function compilePipelineGraph(graph: PipelineGraph): CompiledPipeline {
 
   const triggerNodes = graph.nodes.filter((n) => TRIGGER_TYPES.has(n.type));
   const postNodes = graph.nodes.filter((n) => POST_TYPES.has(n.type));
-  const stageNodes = graph.nodes.filter((n) => !TRIGGER_TYPES.has(n.type) && !POST_TYPES.has(n.type));
+  const subNodes = graph.nodes.filter((n) => SUB_NODE_TYPES.has(n.type));
+  const stageNodes = graph.nodes.filter(
+    (n) => !TRIGGER_TYPES.has(n.type) && !POST_TYPES.has(n.type) && !SUB_NODE_TYPES.has(n.type)
+  );
+  const { attachments, attachedSubIds } = collectStageAttachments(graph.nodes, graph.edges);
 
   for (const node of graph.nodes) {
     if (node.disabled) continue;
     diagnostics.push(...validateNodeConfig(node));
+  }
+
+  for (const sub of subNodes) {
+    if (!attachedSubIds.has(sub.id)) {
+      diagnostics.push({
+        severity: 'warning',
+        code: 'DISCONNECTED_SUB_NODE',
+        nodeId: sub.id,
+        message: `"${sub.label}" sub-node is not attached to a Stage Orchestrator bottom port.`,
+        hint: 'Drag a wire from a Stage Orchestrator bottom diamond port down to this circular sub-node.',
+      });
+    }
   }
 
   if (stageNodes.length === 0) {
@@ -641,28 +746,73 @@ export function compilePipelineGraph(graph: PipelineGraph): CompiledPipeline {
       lines.push(`${indent}    when { expression { params.TARGET_ENV == '${escapeGroovySingle(envRule)}' } }`);
     }
 
-    const stageEnvItems = (node.stageEnvironment ?? []).filter((e) => e.key.trim().length > 0);
-    const credId = node.credentialsId?.trim();
-    const credVar = (node.credentialsVar?.trim() || 'DEPLOY_CREDS').replace(/[^A-Za-z0-9_]/g, '_') || 'DEPLOY_CREDS';
-    if (stageEnvItems.length > 0 || credId) {
+    const att = attachments.get(node.id);
+    if (att?.dockerImage) {
+      lines.push(`${indent}    agent {`);
+      lines.push(`${indent}        docker { image '${escapeGroovySingle(att.dockerImage)}' }`);
+      lines.push(`${indent}    }`);
+    }
+
+    const stageEnvItems = [
+      ...(node.stageEnvironment ?? []),
+      ...(att?.envVars ?? []),
+    ].filter((e) => e.key.trim().length > 0);
+    const credBindings: Array<{ envVar: string; credentialsId: string }> = [
+      ...(att?.credentials ?? []),
+    ];
+    if (node.credentialsId?.trim()) {
+      credBindings.push({
+        envVar: node.credentialsVar?.trim() || 'DEPLOY_CREDS',
+        credentialsId: node.credentialsId.trim(),
+      });
+    }
+    if (stageEnvItems.length > 0 || credBindings.length > 0) {
       lines.push(`${indent}    environment {`);
       for (const env of stageEnvItems) {
         const cleanKey = env.key.trim().replace(/[^A-Za-z0-9_]/g, '_');
         lines.push(`${indent}        ${cleanKey} = '${escapeGroovySingle(env.value)}'`);
       }
-      if (credId) {
-        lines.push(`${indent}        ${credVar} = credentials('${escapeGroovySingle(credId)}')`);
+      for (const cred of credBindings) {
+        const cleanVar = cred.envVar.trim().replace(/[^A-Za-z0-9_]/g, '_') || 'DEPLOY_CREDS';
+        lines.push(`${indent}        ${cleanVar} = credentials('${escapeGroovySingle(cred.credentialsId)}')`);
       }
       lines.push(`${indent}    }`);
     }
 
+    if (node.type === 'stage_hub' && att && att.tasks.length >= 2) {
+      if (asBool(node.config?.failFast, true)) {
+        lines.push(`${indent}    failFast true`);
+      }
+      lines.push(`${indent}    parallel {`);
+      for (const task of att.tasks) {
+        const taskStageName = uniqueStageName(task.label, usedStageNames);
+        lines.push(`${indent}        stage('${escapeGroovySingle(taskStageName)}') {`);
+        lines.push(`${indent}            steps {`);
+        if (task.onError === 'continue') {
+          lines.push(
+            `${indent}                catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {`
+          );
+          lines.push(...renderStageSteps(task, `${indent}                    `));
+          lines.push(`${indent}                }`);
+        } else {
+          lines.push(...renderStageSteps(task, `${indent}                `));
+        }
+        lines.push(`${indent}            }`);
+        lines.push(`${indent}        }`);
+      }
+      lines.push(`${indent}    }`);
+      lines.push(`${indent}}`);
+      return;
+    }
+
+    const stepNode = node.type === 'stage_hub' && att?.tasks.length === 1 ? att.tasks[0] : node;
     lines.push(`${indent}    steps {`);
-    if (node.onError === 'continue') {
+    if (stepNode.onError === 'continue') {
       lines.push(`${indent}        catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {`);
-      lines.push(...renderStageSteps(node, `${indent}            `));
+      lines.push(...renderStageSteps(stepNode, `${indent}            `));
       lines.push(`${indent}        }`);
     } else {
-      lines.push(...renderStageSteps(node, `${indent}        `));
+      lines.push(...renderStageSteps(stepNode, `${indent}        `));
     }
     lines.push(`${indent}    }`);
     lines.push(`${indent}}`);
@@ -672,7 +822,12 @@ export function compilePipelineGraph(graph: PipelineGraph): CompiledPipeline {
     if (wave.length === 1) {
       const node = wave[0];
       const stageName = uniqueStageName(node.label, usedStageNames);
-      stagesOrder.push([stageName]);
+      const att = attachments.get(node.id);
+      if (node.type === 'stage_hub' && att && att.tasks.length >= 2) {
+        stagesOrder.push(att.tasks.map((t) => t.label.trim() || 'Task'));
+      } else {
+        stagesOrder.push([stageName]);
+      }
       renderSingleStage(node, stageName, '        ');
     } else if (wave.length > 1) {
       const parallelGroupName = uniqueStageName(`Parallel Group ${waveIndex + 1}`, usedStageNames);
