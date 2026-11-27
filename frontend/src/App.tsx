@@ -3,6 +3,7 @@ import {
   addEdge,
   Background,
   Connection,
+  ControlButton,
   Controls,
   Edge,
   MiniMap,
@@ -17,12 +18,17 @@ import {
   CopyPlus,
   EyeOff,
   FileCode,
+  LocateFixed,
+  Lock,
   Map as MapIcon,
+  Maximize2,
+  Minus,
   Play,
   Plus,
   Save,
   Server,
   Trash2,
+  Unlock,
   UploadCloud,
   Workflow,
 } from 'lucide-react';
@@ -99,6 +105,7 @@ export function App() {
 
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [showMiniMap, setShowMiniMap] = useState(true);
+  const [canvasLocked, setCanvasLocked] = useState(false);
   const [activeRun, setActiveRun] = useState<PipelineRunRecord | null>(null);
   const [runHistory, setRunHistory] = useState<PipelineRunRecord[]>([]);
   const eventSourceRef = useRef<EventSource | null>(null);
@@ -189,7 +196,7 @@ export function App() {
       .catch((err) => showToast(err instanceof Error ? err.message : 'Failed to connect to BaaS'));
   }, [applyGraphToCanvas]);
 
-  // Debounced live compilation against BaaS
+  // Debounced live compilation against BaaS (only updates nodes if diagnostics changed)
   useEffect(() => {
     if (nodes.length === 0 && !activePipelineId) return;
     const timer = setTimeout(() => {
@@ -201,19 +208,29 @@ export function App() {
           const errorNodeIds = new Set(
             res.diagnostics.filter((d) => d.severity === 'error' && d.nodeId).map((d) => d.nodeId!)
           );
-          setNodes((prev) =>
-            prev.map((n) => ({
-              ...n,
-              data: {
-                ...n.data,
-                hasError: errorNodeIds.has(n.id),
-                definition: blockMap.get(n.data.blockType) ?? n.data.definition,
-              },
-            }))
-          );
+          setNodes((prev) => {
+            let changed = false;
+            const next = prev.map((n) => {
+              const nextErr = errorNodeIds.has(n.id);
+              const nextDef = blockMap.get(n.data.blockType) ?? n.data.definition;
+              if (n.data.hasError === nextErr && n.data.definition === nextDef) {
+                return n;
+              }
+              changed = true;
+              return {
+                ...n,
+                data: {
+                  ...n.data,
+                  hasError: nextErr,
+                  definition: nextDef,
+                },
+              };
+            });
+            return changed ? next : prev;
+          });
         })
         .catch(() => undefined);
-    }, 200);
+    }, 220);
     return () => clearTimeout(timer);
   }, [nodes.length, edges, settings, activePipelineId, blockMap, buildCurrentGraph, setNodes]);
 
@@ -223,16 +240,32 @@ export function App() {
     const statusByName = new Map<string, StageRunState['status']>(
       activeRun.stages.map((s) => [s.name, s.status])
     );
-    setNodes((prev) =>
-      prev.map((n) => ({
-        ...n,
-        data: {
-          ...n.data,
-          stageStatus: statusByName.get(n.data.label.trim()),
-        },
-      }))
-    );
+    setNodes((prev) => {
+      let changed = false;
+      const next = prev.map((n) => {
+        const nextStatus = statusByName.get(n.data.label.trim());
+        if (n.data.stageStatus === nextStatus) return n;
+        changed = true;
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            stageStatus: nextStatus,
+          },
+        };
+      });
+      return changed ? next : prev;
+    });
   }, [activeRun, setNodes]);
+
+  const handleBackToPipeline = useCallback(() => {
+    if (!rfInstance) return;
+    if (nodes.length === 0) {
+      void rfInstance.setViewport({ x: 0, y: 0, zoom: 1 }, { duration: 350 });
+      return;
+    }
+    void rfInstance.fitView({ padding: 0.25, duration: 400 });
+  }, [nodes.length, rfInstance]);
 
   const selectPipeline = async (pipe: PipelineRecord) => {
     setActivePipelineId(pipe.id);
@@ -625,9 +658,15 @@ export function App() {
               parallel!)
             </div>
             <ReactFlow
+              colorMode="dark"
               nodes={nodes}
               edges={edges}
               nodeTypes={nodeTypes}
+              minZoom={0.15}
+              maxZoom={2.5}
+              nodesDraggable={!canvasLocked}
+              nodesConnectable={!canvasLocked}
+              elementsSelectable={!canvasLocked}
               onNodesChange={(changes) => {
                 onNodesChange(changes);
                 if (changes.some((c) => c.type === 'position' || c.type === 'remove')) {
@@ -642,9 +681,53 @@ export function App() {
               onNodeClick={(_e, node) => setSelectedNodeId(node.id)}
               onInit={setRfInstance}
               fitView
+              fitViewOptions={{ padding: 0.25 }}
             >
               <Background color="#1e293b" gap={18} />
-              <Controls />
+              <Controls showZoom={false} showFitView={false} showInteractive={false}>
+                <ControlButton
+                  onClick={() => void rfInstance?.zoomIn({ duration: 200 })}
+                  title="Zoom In"
+                  aria-label="Zoom In"
+                >
+                  <Plus size={14} />
+                </ControlButton>
+                <ControlButton
+                  onClick={() => void rfInstance?.zoomOut({ duration: 200 })}
+                  title="Zoom Out"
+                  aria-label="Zoom Out"
+                >
+                  <Minus size={14} />
+                </ControlButton>
+                <ControlButton
+                  onClick={handleBackToPipeline}
+                  title="Center / Back to Pipeline"
+                  aria-label="Center / Back to Pipeline"
+                >
+                  <Maximize2 size={13} />
+                </ControlButton>
+                <ControlButton
+                  onClick={() => {
+                    const next = !canvasLocked;
+                    setCanvasLocked(next);
+                    showToast(next ? 'Blocks locked (pan & zoom only)' : 'Canvas unlocked');
+                  }}
+                  title={canvasLocked ? 'Unlock Blocks' : 'Lock Blocks'}
+                  aria-label={canvasLocked ? 'Unlock Blocks' : 'Lock Blocks'}
+                >
+                  {canvasLocked ? <Lock size={13} /> : <Unlock size={13} />}
+                </ControlButton>
+              </Controls>
+              <Panel position="top-right" style={{ margin: '12px 12px 0 0' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm minimap-toggle-btn"
+                  onClick={handleBackToPipeline}
+                  title="Move camera back to your pipeline blocks"
+                >
+                  <LocateFixed size={12} /> Back to Pipeline
+                </button>
+              </Panel>
               {showMiniMap && (
                 <MiniMap
                   pannable

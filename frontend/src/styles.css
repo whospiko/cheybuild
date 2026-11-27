@@ -573,7 +573,6 @@ textarea {
   background: var(--bg-card) !important;
   border-color: var(--border) !important;
   color: var(--text-primary) !important;
-  fill: var(--text-primary) !important;
 }
 
 .react-flow__attribution {
