@@ -97,7 +97,7 @@ function toFlowEdges(
     target: e.target,
     type: 'pipelineEdge',
     animated: true,
-    style: { stroke: 'var(--primary)', strokeWidth: 2 },
+    style: { stroke: 'var(--primary)', strokeWidth: 2.5 },
     data: handlers ?? {},
   }));
 }
@@ -339,30 +339,40 @@ export function App() {
     (graph: PipelineGraph, currentCatalog: Map<BlockType, BlockDefinition>) => {
       const cbs = makeNodeCallbacks();
       setSettings(graph.settings ?? DEFAULT_SETTINGS);
-      setNodes(
-        graph.nodes.map((n) => ({
-          id: n.id,
-          type: 'pipelineBlock',
-          position: n.position,
-          data: {
-            blockType: n.type,
-            label: n.label,
-            config: n.config ?? {},
-            disabled: n.disabled,
-            onError: n.onError,
-            whenBranch: n.whenBranch,
-            notes: n.notes,
-            definition: currentCatalog.get(n.type),
-            ...cbs,
-          },
-        }))
-      );
-      setEdges(
-        toFlowEdges(graph.edges, {
-          onInsertBetween: handleInsertBetweenPrompt,
-          onDeleteEdge: handleDeleteEdge,
-        })
-      );
+      const rawNodes: Node<PipelineFlowNodeData>[] = graph.nodes.map((n) => ({
+        id: n.id,
+        type: 'pipelineBlock',
+        position: n.position,
+        data: {
+          blockType: n.type,
+          label: n.label,
+          config: n.config ?? {},
+          disabled: n.disabled,
+          onError: n.onError,
+          whenBranch: n.whenBranch,
+          notes: n.notes,
+          definition: currentCatalog.get(n.type),
+          ...cbs,
+        },
+      }));
+      const flowEdges = toFlowEdges(graph.edges, {
+        onInsertBetween: handleInsertBetweenPrompt,
+        onDeleteEdge: handleDeleteEdge,
+      });
+
+      // Automatically spread cramped layouts (e.g., from older 230px card spacing) so wires stay clearly visible
+      const nodeMap = new Map(rawNodes.map((n) => [n.id, n]));
+      const hasCrampedWire = flowEdges.some((e) => {
+        const s = nodeMap.get(e.source);
+        const t = nodeMap.get(e.target);
+        if (!s || !t) return false;
+        const dx = t.position.x - s.position.x;
+        const dy = Math.abs(t.position.y - s.position.y);
+        return dy < 90 && dx > 0 && dx < 330;
+      });
+
+      setNodes(hasCrampedWire ? computeTidyLayout(rawNodes, flowEdges) : rawNodes);
+      setEdges(flowEdges);
       setSelectedNodeId(null);
       setInspectorOpen(false);
       setUndoStack([]);
@@ -488,6 +498,26 @@ export function App() {
       return changed ? next : prev;
     });
   }, [activeRun, setNodes]);
+
+  // Debounced auto-save so wires, positions, and edits persist across browser refresh
+  useEffect(() => {
+    if (!dirty || !activePipelineId || saving) return;
+    const timer = setTimeout(() => {
+      const graph = buildCurrentGraph();
+      baasApi
+        .updatePipeline(activePipelineId, {
+          name: pipelineName,
+          graph,
+        })
+        .then((res) => {
+          setPipelines((prev) => prev.map((p) => (p.id === res.pipeline.id ? res.pipeline : p)));
+          setCompiled(res.compiled);
+          setDirty(false);
+        })
+        .catch(() => undefined);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [dirty, activePipelineId, saving, pipelineName, buildCurrentGraph]);
 
   // Undo / Redo keyboard shortcuts (Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z)
   useEffect(() => {
@@ -666,7 +696,7 @@ export function App() {
             targetHandle: null,
             type: 'pipelineEdge',
             animated: true,
-            style: { stroke: 'var(--primary)', strokeWidth: 2 },
+            style: { stroke: 'var(--primary)', strokeWidth: 2.5 },
             data: {
               onInsertBetween: handleInsertBetweenPrompt,
               onDeleteEdge: handleDeleteEdge,
@@ -754,7 +784,7 @@ export function App() {
             target: newId,
             type: 'pipelineEdge',
             animated: true,
-            style: { stroke: 'var(--primary)', strokeWidth: 2 },
+            style: { stroke: 'var(--primary)', strokeWidth: 2.5 },
             data: {
               onInsertBetween: handleInsertBetweenPrompt,
               onDeleteEdge: handleDeleteEdge,
@@ -782,7 +812,7 @@ export function App() {
             target: newId,
             type: 'pipelineEdge',
             animated: true,
-            style: { stroke: 'var(--primary)', strokeWidth: 2 },
+            style: { stroke: 'var(--primary)', strokeWidth: 2.5 },
             data: {
               onInsertBetween: handleInsertBetweenPrompt,
               onDeleteEdge: handleDeleteEdge,
@@ -794,7 +824,7 @@ export function App() {
             target: quickAddState.targetNodeId,
             type: 'pipelineEdge',
             animated: true,
-            style: { stroke: 'var(--primary)', strokeWidth: 2 },
+            style: { stroke: 'var(--primary)', strokeWidth: 2.5 },
             data: {
               onInsertBetween: handleInsertBetweenPrompt,
               onDeleteEdge: handleDeleteEdge,
@@ -1123,7 +1153,7 @@ export function App() {
                         target: newId,
                         type: 'pipelineEdge',
                         animated: true,
-                        style: { stroke: 'var(--primary)', strokeWidth: 2 },
+                        style: { stroke: 'var(--primary)', strokeWidth: 2.5 },
                         data: {
                           onInsertBetween: handleInsertBetweenPrompt,
                           onDeleteEdge: handleDeleteEdge,
