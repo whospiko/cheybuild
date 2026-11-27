@@ -171,8 +171,8 @@ export async function executeLocalSandbox(
   envMap.BUILD_NUMBER = '1';
 
   callbacks.onLog(
-    `[Jenkins Drag & Drop Sandbox] Workspace: ${workspaceDir}\n` +
-      `[Jenkins Drag & Drop Sandbox] Agent: ${graph.settings.agent.type}` +
+    `[CheyBuild Sandbox] Workspace: ${workspaceDir}\n` +
+      `[CheyBuild Sandbox] Agent: ${graph.settings.agent.type}` +
       (graph.settings.agent.dockerImage ? ` (${graph.settings.agent.dockerImage})` : '') +
       `\n\n`
   );
@@ -215,82 +215,112 @@ export async function executeLocalSandbox(
       }
 
       if (currentWave.length > 1) {
-        callbacks.onLog(`==> Entering parallel stage group (${currentWave.length} branches)\n`);
+        callbacks.onLog(
+          `==> Entering parallel stage group (${currentWave.length} branches` +
+            (graph.settings.parallelFailFast ? ', failFast: true' : '') +
+            ')\n'
+        );
       }
 
-      await Promise.all(
-        currentWave.map(async (node) => {
-          const state =
-            stateByNodeId.get(node.id) ??
-            stateByName.get(node.label.trim()) ??
-            stageStates[stateIdx++];
-          if (!state) return;
+      const waveAbort = new AbortController();
+      const onOuterAbort = () => waveAbort.abort();
+      signal.addEventListener('abort', onOuterAbort, { once: true });
 
-          if (pipelineFailed || signal.aborted) {
-            state.status = 'skipped';
+      try {
+        await Promise.all(
+          currentWave.map(async (node) => {
+            const state =
+              stateByNodeId.get(node.id) ??
+              stateByName.get(node.label.trim()) ??
+              stageStates[stateIdx++];
+            if (!state) return;
+
+            if (pipelineFailed || signal.aborted || waveAbort.signal.aborted) {
+              state.status = 'skipped';
+              callbacks.onStagesUpdate([...stageStates]);
+              return;
+            }
+
+            if (node.disabled) {
+              state.status = 'skipped';
+              const skipMsg = `[Skipped] "${state.name}" is disabled in Studio.\n`;
+              state.logs = skipMsg;
+              callbacks.onLog(`\n--- Stage: ${state.name} ---\n${skipMsg}`);
+              callbacks.onStagesUpdate([...stageStates]);
+              return;
+            }
+
+            const appendStageLog = (text: string) => {
+              state.logs = (state.logs ?? '') + text;
+              callbacks.onLog(text);
+            };
+
+            state.status = 'running';
+            state.startedAt = new Date().toISOString();
             callbacks.onStagesUpdate([...stageStates]);
-            return;
-          }
+            callbacks.onLog(`\n--- Stage: ${state.name} ---\n`);
 
-          if (node.disabled) {
-            state.status = 'skipped';
-            const skipMsg = `[Skipped] "${state.name}" is disabled in Studio.\n`;
-            state.logs = skipMsg;
-            callbacks.onLog(`\n--- Stage: ${state.name} ---\n${skipMsg}`);
-            callbacks.onStagesUpdate([...stageStates]);
-            return;
-          }
+            const startMs = Date.now();
+            const action = resolveSandboxAction(node, dryRun);
 
-          const appendStageLog = (text: string) => {
-            state.logs = (state.logs ?? '') + text;
-            callbacks.onLog(text);
-          };
-
-          state.status = 'running';
-          state.startedAt = new Date().toISOString();
-          callbacks.onStagesUpdate([...stageStates]);
-          callbacks.onLog(`\n--- Stage: ${state.name} ---\n`);
-
-          const startMs = Date.now();
-          const action = resolveSandboxAction(node, dryRun);
-
-          if (action.kind === 'simulated') {
-            await new Promise((r) => setTimeout(r, 250));
-            appendStageLog(`${action.summary}\n`);
-            state.status = 'success';
-          } else {
-            const targetCwd =
-              action.cwd && action.cwd !== '.'
-                ? path.resolve(workspaceDir, action.cwd)
-                : workspaceDir;
-            await fs.mkdir(targetCwd, { recursive: true });
-            appendStageLog(`+ ${action.cmd}\n`);
-            const exitCode = await runShellCommand(action.cmd, targetCwd, envMap, signal, (out) =>
-              appendStageLog(out)
-            );
-            if (signal.aborted) {
-              aborted = true;
-              state.status = 'failed';
-            } else if (exitCode !== 0) {
-              state.status = 'failed';
-              if (node.onError === 'continue') {
-                appendStageLog(
-                  `\n[WARN] Stage "${state.name}" exited with code ${exitCode} (continuing due to On Error = Continue)\n`
-                );
+            if (action.kind === 'simulated') {
+              await new Promise((r) => setTimeout(r, 250));
+              if (waveAbort.signal.aborted && !signal.aborted) {
+                state.status = 'skipped';
+                appendStageLog('\n[FAIL-FAST] Aborted because a sibling parallel branch failed.\n');
               } else {
-                pipelineFailed = true;
-                appendStageLog(`\n[ERROR] Stage "${state.name}" exited with code ${exitCode}\n`);
+                appendStageLog(`${action.summary}\n`);
+                state.status = 'success';
               }
             } else {
-              state.status = 'success';
+              const targetCwd =
+                action.cwd && action.cwd !== '.'
+                  ? path.resolve(workspaceDir, action.cwd)
+                  : workspaceDir;
+              await fs.mkdir(targetCwd, { recursive: true });
+              appendStageLog(`+ ${action.cmd}\n`);
+              const exitCode = await runShellCommand(
+                action.cmd,
+                targetCwd,
+                envMap,
+                waveAbort.signal,
+                (out) => appendStageLog(out)
+              );
+              if (signal.aborted) {
+                aborted = true;
+                state.status = 'failed';
+              } else if (waveAbort.signal.aborted) {
+                state.status = 'skipped';
+                appendStageLog('\n[FAIL-FAST] Aborted because a sibling parallel branch failed.\n');
+              } else if (exitCode !== 0) {
+                state.status = 'failed';
+                if (node.onError === 'continue') {
+                  appendStageLog(
+                    `\n[WARN] Stage "${state.name}" exited with code ${exitCode} (continuing due to On Error = Continue)\n`
+                  );
+                } else {
+                  pipelineFailed = true;
+                  appendStageLog(`\n[ERROR] Stage "${state.name}" exited with code ${exitCode}\n`);
+                  if (currentWave.length > 1 && graph.settings.parallelFailFast) {
+                    callbacks.onLog(
+                      `\n[FAIL-FAST] Branch "${state.name}" failed — aborting remaining parallel branches\n`
+                    );
+                    waveAbort.abort();
+                  }
+                }
+              } else {
+                state.status = 'success';
+              }
             }
-          }
 
-          state.finishedAt = new Date().toISOString();
-          state.durationMs = Date.now() - startMs;
-          callbacks.onStagesUpdate([...stageStates]);
-        })
-      );
+            state.finishedAt = new Date().toISOString();
+            state.durationMs = Date.now() - startMs;
+            callbacks.onStagesUpdate([...stageStates]);
+          })
+        );
+      } finally {
+        signal.removeEventListener('abort', onOuterAbort);
+      }
 
       if (pipelineFailed || aborted) {
         // Mark remaining stages skipped

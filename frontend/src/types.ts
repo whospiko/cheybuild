@@ -33,6 +33,7 @@ export interface PipelineSettings {
   timeoutMinutes: number;
   disableConcurrentBuilds: boolean;
   cleanWorkspaceBeforeBuild: boolean;
+  parallelFailFast?: boolean;
 }
 
 export interface PipelineNode {

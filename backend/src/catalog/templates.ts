@@ -85,6 +85,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
         timeoutMinutes: 30,
         disableConcurrentBuilds: true,
         cleanWorkspaceBeforeBuild: true,
+        parallelFailFast: true,
       },
       nodes: [
         {
@@ -160,6 +161,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
         timeoutMinutes: 25,
         disableConcurrentBuilds: true,
         cleanWorkspaceBeforeBuild: true,
+        parallelFailFast: true,
       },
       nodes: [
         {
@@ -306,6 +308,83 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
         { id: 'de3', source: 'd3', target: 'd4' },
         { id: 'de4', source: 'd4', target: 'd5' },
         { id: 'de5', source: 'd5', target: 'd6' },
+      ],
+    },
+  },
+  {
+    id: 'standard-build-test-deploy',
+    name: 'Standard CI/CD (Build -> Test -> Deploy)',
+    difficulty: 'Beginner',
+    badge: 'Sequential Flow',
+    description:
+      'Classic sequential Build, Test, Deploy stages with Always cleanup post-action.',
+    estimatedTime: '~30 sec',
+    graph: {
+      version: '1.0',
+      settings: {
+        agent: { type: 'any' },
+        environment: [],
+        timeoutMinutes: 30,
+        disableConcurrentBuilds: true,
+        cleanWorkspaceBeforeBuild: false,
+        parallelFailFast: false,
+      },
+      nodes: [
+        {
+          id: 'seq-0',
+          type: 'trigger_manual',
+          label: 'Manual Start',
+          position: { x: 40, y: 180 },
+          config: { description: 'Trigger Build -> Test -> Deploy' },
+        },
+        {
+          id: 'seq-1',
+          type: 'run_command',
+          label: 'Build',
+          position: { x: 420, y: 180 },
+          config: {
+            command: 'echo "Compiling application..."',
+            workingDir: '.',
+          },
+        },
+        {
+          id: 'seq-2',
+          type: 'run_tests',
+          label: 'Test',
+          position: { x: 800, y: 180 },
+          config: {
+            framework: 'custom',
+            customCommand: 'echo "Running unit tests..."',
+            retryCount: 0,
+          },
+        },
+        {
+          id: 'seq-3',
+          type: 'run_command',
+          label: 'Deploy',
+          position: { x: 1180, y: 180 },
+          config: {
+            command: 'echo "Deploying to production..."',
+            workingDir: '.',
+          },
+        },
+        {
+          id: 'seq-4',
+          type: 'post_action',
+          label: 'Always Cleanup',
+          position: { x: 1560, y: 180 },
+          config: {
+            condition: 'always',
+            cleanWorkspace: true,
+            message: 'Pipeline finished. Cleaning up workspace...',
+          },
+        },
+      ],
+      edges: [
+        { id: 'se1', source: 'seq-0', target: 'seq-1' },
+        { id: 'se2', source: 'seq-1', target: 'seq-2' },
+        { id: 'se3', source: 'seq-2', target: 'seq-3' },
+        { id: 'se4', source: 'seq-3', target: 'seq-4' },
       ],
     },
   },

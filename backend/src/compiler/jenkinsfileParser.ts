@@ -1,8 +1,217 @@
 import { PipelineEdge, PipelineGraph, PipelineNode } from '../types/pipeline.js';
 
+interface ParsedBlock {
+  body: string;
+  endIndex: number;
+}
+
 /**
- * Imports an existing Declarative Jenkinsfile into a beginner-friendly
- * visual drag-and-drop PipelineGraph so users can transition from code to visual blocks.
+ * Extracts a balanced `{ ... }` block given the index immediately after the opening brace.
+ */
+function extractBalancedBlock(source: string, bodyStart: number): ParsedBlock {
+  let depth = 1;
+  let idx = bodyStart;
+  while (idx < source.length && depth > 0) {
+    if (source[idx] === '{') depth += 1;
+    else if (source[idx] === '}') depth -= 1;
+    idx += 1;
+  }
+  return {
+    body: source.slice(bodyStart, Math.max(bodyStart, idx - 1)),
+    endIndex: idx,
+  };
+}
+
+/**
+ * Finds the first block matching `headerRegex` (which must end cleanly at `{`) and returns its balanced body.
+ */
+function findNamedBlock(source: string, headerRegex: RegExp): ParsedBlock | null {
+  const flags = headerRegex.flags.replace('g', '');
+  const match = new RegExp(headerRegex.source, flags).exec(source);
+  if (!match) return null;
+  return extractBalancedBlock(source, match.index + match[0].length);
+}
+
+/**
+ * Extracts top-level `stage('Name') { ... }` entries inside a container body without descending into nested stages.
+ */
+function extractTopLevelStages(containerBody: string): Array<{ name: string; body: string }> {
+  const stages: Array<{ name: string; body: string }> = [];
+  const stageHeader = /stage\s*\(\s*['"]([^'"]+)['"]\s*\)\s*\{/g;
+  let pos = 0;
+
+  while (pos < containerBody.length) {
+    stageHeader.lastIndex = pos;
+    const match = stageHeader.exec(containerBody);
+    if (!match) break;
+
+    const block = extractBalancedBlock(containerBody, match.index + match[0].length);
+    stages.push({ name: match[1], body: block.body });
+    pos = block.endIndex;
+  }
+
+  return stages;
+}
+
+/**
+ * Parses `steps { ... }` directives into ordered shell/echo lines so multi-step stages round-trip intact.
+ */
+function extractOrderedSteps(body: string): string[] {
+  const stepsBlock = findNamedBlock(body, /\bsteps\s*\{/);
+  const source = stepsBlock ? stepsBlock.body : body;
+  const cmds: string[] = [];
+
+  // Match echo '...' / "..." or sh '...' / "..." / sh '''...''' in source order
+  const stepRegex =
+    /\bsh\s+'''([\s\S]*?)'''|\bsh\s+['"]([^'"]+)['"]|\becho\s+['"]([^'"]+)['"]/g;
+  let m: RegExpExecArray | null;
+  while ((m = stepRegex.exec(source)) !== null) {
+    if (m[1] !== undefined) {
+      cmds.push(m[1].trim());
+    } else if (m[2] !== undefined) {
+      cmds.push(m[2].trim());
+    } else if (m[3] !== undefined) {
+      const escaped = m[3].replace(/"/g, '\\"');
+      cmds.push(`echo "${escaped}"`);
+    }
+  }
+
+  return cmds;
+}
+
+/**
+ * Maps a parsed Jenkinsfile stage body into the closest CheyBuild visual block & config.
+ */
+function inferBlockFromStageBody(
+  name: string,
+  body: string
+): {
+  type: PipelineNode['type'];
+  config: Record<string, unknown>;
+  whenBranch?: string;
+  onError?: 'stop' | 'continue';
+} {
+  const whenMatch = body.match(/when\s*\{\s*branch\s+['"]([^'"]+)['"]\s*\}/);
+  const whenBranch = whenMatch ? whenMatch[1] : undefined;
+  const onError: 'stop' | 'continue' | undefined = body.includes('catchError(')
+    ? 'continue'
+    : undefined;
+
+  const gitSimple = body.match(/git\s+branch:\s*['"]([^'"]+)['"]\s*,\s*url:\s*['"]([^'"]+)['"]/);
+  if (gitSimple) {
+    return {
+      type: 'git_checkout',
+      config: { branch: gitSimple[1], repoUrl: gitSimple[2], shallowClone: false },
+      whenBranch,
+      onError,
+    };
+  }
+
+  const gitScmUrl = body.match(/userRemoteConfigs:\s*\[\[\s*url:\s*['"]([^'"]+)['"]/);
+  if (gitScmUrl) {
+    const branchMatch = body.match(/branches:\s*\[\[\s*name:\s*['"]\*?\/?([^'"]+)['"]/);
+    return {
+      type: 'git_checkout',
+      config: {
+        repoUrl: gitScmUrl[1],
+        branch: branchMatch ? branchMatch[1] : 'main',
+        shallowClone: body.includes('shallow: true'),
+      },
+      whenBranch,
+      onError,
+    };
+  }
+
+  const inputMatch = body.match(/input\s+message:\s*['"]([^'"]+)['"]/);
+  if (inputMatch) {
+    const okMatch = body.match(/ok:\s*['"]([^'"]+)['"]/);
+    return {
+      type: 'approval_gate',
+      config: {
+        message: inputMatch[1],
+        okLabel: okMatch ? okMatch[1] : 'Approve',
+      },
+      whenBranch,
+      onError,
+    };
+  }
+
+  const archiveMatch = body.match(/archiveArtifacts\s+artifacts:\s*['"]([^'"]+)['"]/);
+  if (archiveMatch) {
+    return {
+      type: 'archive_artifacts',
+      config: {
+        pattern: archiveMatch[1],
+        allowEmpty: body.includes('allowEmptyArchive: true'),
+      },
+      whenBranch,
+      onError,
+    };
+  }
+
+  const steps = extractOrderedSteps(body);
+  if (steps.length === 1) {
+    const cmd = steps[0];
+    if (cmd === 'npm test' || cmd === 'pytest' || cmd === 'mvn test' || cmd === 'go test ./...') {
+      const framework =
+        cmd === 'pytest'
+          ? 'python-pytest'
+          : cmd === 'mvn test'
+            ? 'java-maven'
+            : cmd === 'go test ./...'
+              ? 'go-test'
+              : 'npm-test';
+      return {
+        type: 'run_tests',
+        config: { framework, customCommand: '', retryCount: 0 },
+        whenBranch,
+        onError,
+      };
+    }
+    if (cmd === 'npm run lint' || cmd === 'ruff check .') {
+      return {
+        type: 'lint_code',
+        config: { tool: cmd === 'ruff check .' ? 'python-ruff' : 'npm-lint', failOnError: true },
+        whenBranch,
+        onError,
+      };
+    }
+    if (cmd.includes('docker build')) {
+      return {
+        type: 'build_docker',
+        config: { imageName: 'my-app', tag: 'latest', dockerfile: 'Dockerfile', pushToRegistry: false },
+        whenBranch,
+        onError,
+      };
+    }
+    return {
+      type: 'run_command',
+      config: { command: cmd, workingDir: '.' },
+      whenBranch,
+      onError,
+    };
+  }
+
+  if (steps.length > 1) {
+    return {
+      type: 'run_command',
+      config: { command: steps.join('\n'), workingDir: '.' },
+      whenBranch,
+      onError,
+    };
+  }
+
+  return {
+    type: 'run_command',
+    config: { command: `echo "Running ${name}"`, workingDir: '.' },
+    whenBranch,
+    onError,
+  };
+}
+
+/**
+ * Imports an existing Declarative Jenkinsfile (sequential stages, parallel branches with optional
+ * failFast, and post blocks) into a visual drag-and-drop PipelineGraph.
  */
 export function parseJenkinsfileToGraph(jenkinsfile: string): PipelineGraph {
   const nodes: PipelineNode[] = [];
@@ -18,100 +227,165 @@ export function parseJenkinsfileToGraph(jenkinsfile: string): PipelineGraph {
     agent = { type: 'label', label: labelMatch[1] };
   }
 
-  // Parse timeout
   const timeoutMatch = jenkinsfile.match(/timeout\s*\(\s*time:\s*(\d+)/);
   const timeoutMinutes = timeoutMatch ? Math.max(1, Number(timeoutMatch[1])) : 30;
+  const parallelFailFast =
+    /\bfailFast\s*:?\s*true\b/.test(jenkinsfile) ||
+    /parallelsAlwaysFailFast\s*\(\s*\)/.test(jenkinsfile);
 
   // Parse triggers
   const pollMatch = jenkinsfile.match(/pollSCM\s*\(\s*['"]([^'"]+)['"]\s*\)/);
   const cronMatch = jenkinsfile.match(/cron\s*\(\s*['"]([^'"]+)['"]\s*\)/);
 
   let xCursor = 60;
-  const yCenter = 180;
+  const yCenter = 200;
 
+  let triggerNode: PipelineNode;
   if (pollMatch) {
-    nodes.push({
+    triggerNode = {
       id: 'imp-trigger',
       type: 'trigger_git_poll',
       label: 'On Code Change',
       position: { x: xCursor, y: yCenter },
       config: { interval: pollMatch[1] },
-    });
-    xCursor += 380;
+    };
   } else if (cronMatch) {
-    nodes.push({
+    triggerNode = {
       id: 'imp-trigger',
       type: 'trigger_cron',
       label: 'Scheduled Timer',
       position: { x: xCursor, y: yCenter },
       config: { cron: cronMatch[1] },
-    });
-    xCursor += 380;
+    };
   } else {
-    nodes.push({
+    triggerNode = {
       id: 'imp-trigger',
       type: 'trigger_manual',
       label: 'Manual Start',
       position: { x: xCursor, y: yCenter },
       config: { description: 'Imported from Jenkinsfile' },
-    });
-    xCursor += 380;
+    };
   }
+  nodes.push(triggerNode);
+  xCursor += 380;
 
-  // Extract stages using balanced-brace scanning
-  const stageRegex = /stage\s*\(\s*['"]([^'"]+)['"]\s*\)\s*\{/g;
-  const extractedStages: Array<{ name: string; body: string }> = [];
+  // Extract stages { ... } separately from post { ... }
+  const stagesSection = findNamedBlock(jenkinsfile, /\bstages\s*\{/);
+  const topStages = extractTopLevelStages(stagesSection ? stagesSection.body : jenkinsfile);
 
-  let match: RegExpExecArray | null;
-  while ((match = stageRegex.exec(jenkinsfile)) !== null) {
-    const stageName = match[1];
-    let depth = 1;
-    let idx = match.index + match[0].length;
-    const bodyStart = idx;
-    while (idx < jenkinsfile.length && depth > 0) {
-      if (jenkinsfile[idx] === '{') depth += 1;
-      else if (jenkinsfile[idx] === '}') depth -= 1;
-      idx += 1;
+  const stageWaves: PipelineNode[][] = [];
+  let stageCounter = 0;
+
+  for (const topStage of topStages) {
+    const parallelBlock = findNamedBlock(
+      topStage.body,
+      /\bparallel(?:\s+failFast:\s*true)?\s*\{/
+    );
+    const branchStages = parallelBlock ? extractTopLevelStages(parallelBlock.body) : [];
+
+    if (branchStages.length > 0) {
+      const waveNodes: PipelineNode[] = [];
+      const count = branchStages.length;
+      for (let j = 0; j < count; j += 1) {
+        const st = branchStages[j];
+        stageCounter += 1;
+        const mapped = inferBlockFromStageBody(st.name, st.body);
+        const yOffset = (j - (count - 1) / 2) * 150;
+        const node: PipelineNode = {
+          id: `imp-stage-${stageCounter}`,
+          type: mapped.type,
+          label: st.name,
+          position: { x: xCursor, y: yCenter + yOffset },
+          config: mapped.config,
+          whenBranch: mapped.whenBranch,
+          onError: mapped.onError,
+        };
+        nodes.push(node);
+        waveNodes.push(node);
+      }
+      stageWaves.push(waveNodes);
+    } else {
+      stageCounter += 1;
+      const mapped = inferBlockFromStageBody(topStage.name, topStage.body);
+      const node: PipelineNode = {
+        id: `imp-stage-${stageCounter}`,
+        type: mapped.type,
+        label: topStage.name,
+        position: { x: xCursor, y: yCenter },
+        config: mapped.config,
+        whenBranch: mapped.whenBranch,
+        onError: mapped.onError,
+      };
+      nodes.push(node);
+      stageWaves.push([node]);
     }
-    const body = jenkinsfile.slice(bodyStart, Math.max(bodyStart, idx - 1));
-    // Skip outer wrapper stages that only contain `parallel {`
-    if (!/^\s*parallel\s*\{/.test(body)) {
-      extractedStages.push({ name: stageName, body });
-    }
-  }
-
-  for (let i = 0; i < extractedStages.length; i += 1) {
-    const st = extractedStages[i];
-    const id = `imp-stage-${i + 1}`;
-    const mapped = inferBlockFromStageBody(st.name, st.body);
-    nodes.push({
-      id,
-      type: mapped.type,
-      label: st.name,
-      position: { x: xCursor, y: yCenter },
-      config: mapped.config,
-    });
     xCursor += 380;
   }
 
   // Fallback if no stages matched
-  if (extractedStages.length === 0) {
-    nodes.push({
+  if (stageWaves.length === 0) {
+    const fallbackNode: PipelineNode = {
       id: 'imp-stage-1',
       type: 'run_command',
       label: 'Imported Step',
       position: { x: xCursor, y: yCenter },
       config: { command: 'echo "Imported Jenkinsfile"', workingDir: '.' },
+    };
+    nodes.push(fallbackNode);
+    stageWaves.push([fallbackNode]);
+    xCursor += 380;
+  }
+
+  // Parse post { always / success / failure { ... } }
+  const postSection = findNamedBlock(jenkinsfile, /\bpost\s*\{/);
+  const postWave: PipelineNode[] = [];
+  if (postSection) {
+    const conds: Array<'always' | 'success' | 'failure'> = ['always', 'success', 'failure'];
+    const foundPosts: Array<{ cond: 'always' | 'success' | 'failure'; body: string }> = [];
+    for (const cond of conds) {
+      const condBlock = findNamedBlock(postSection.body, new RegExp(`\\b${cond}\\s*\\{`));
+      if (condBlock) foundPosts.push({ cond, body: condBlock.body });
+    }
+    foundPosts.forEach((p, idx) => {
+      const echoMatches = Array.from(p.body.matchAll(/\becho\s+['"]([^'"]+)['"]/g)).map((m) => m[1]);
+      const yOffset = (idx - (foundPosts.length - 1) / 2) * 150;
+      const postNode: PipelineNode = {
+        id: `imp-post-${idx + 1}`,
+        type: 'post_action',
+        label:
+          p.cond === 'always'
+            ? 'Always Cleanup'
+            : p.cond === 'success'
+              ? 'On Success'
+              : 'On Failure',
+        position: { x: xCursor, y: yCenter + yOffset },
+        config: {
+          condition: p.cond,
+          cleanWorkspace: p.body.includes('cleanWs()'),
+          message: echoMatches.join(' | ') || `Post action (${p.cond})`,
+        },
+      };
+      nodes.push(postNode);
+      postWave.push(postNode);
     });
   }
 
-  // Connect nodes sequentially
-  for (let i = 0; i < nodes.length - 1; i += 1) {
-    edges.push({
-      id: `imp-edge-${i + 1}`,
-      source: nodes[i].id,
-      target: nodes[i + 1].id,
-    });
+  // Connect trigger -> wave 1 -> wave 2 -> ... -> post wave
+  const allWaves: PipelineNode[][] = [[triggerNode], ...stageWaves];
+  if (postWave.length > 0) allWaves.push(postWave);
+
+  let edgeIdx = 0;
+  for (let w = 0; w < allWaves.length - 1; w += 1) {
+    for (const src of allWaves[w]) {
+      for (const tgt of allWaves[w + 1]) {
+        edgeIdx += 1;
+        edges.push({
+          id: `imp-edge-${edgeIdx}`,
+          source: src.id,
+          target: tgt.id,
+        });
+      }
+    }
   }
 
   return {
@@ -122,89 +396,9 @@ export function parseJenkinsfileToGraph(jenkinsfile: string): PipelineGraph {
       timeoutMinutes,
       disableConcurrentBuilds: jenkinsfile.includes('disableConcurrentBuilds'),
       cleanWorkspaceBeforeBuild: jenkinsfile.includes('cleanWs()'),
+      parallelFailFast,
     },
     nodes,
     edges,
-  };
-}
-
-function inferBlockFromStageBody(
-  name: string,
-  body: string
-): { type: PipelineNode['type']; config: Record<string, unknown> } {
-  const gitSimple = body.match(/git\s+branch:\s*['"]([^'"]+)['"]\s*,\s*url:\s*['"]([^'"]+)['"]/);
-  if (gitSimple) {
-    return {
-      type: 'git_checkout',
-      config: { branch: gitSimple[1], repoUrl: gitSimple[2], shallowClone: false },
-    };
-  }
-
-  const gitScmUrl = body.match(/userRemoteConfigs:\s*\[\[\s*url:\s*['"]([^'"]+)['"]/);
-  if (gitScmUrl) {
-    const branchMatch = body.match(/branches:\s*\[\[\s*name:\s*['"]\*?\/?([^'"]+)['"]/);
-    return {
-      type: 'git_checkout',
-      config: {
-        repoUrl: gitScmUrl[1],
-        branch: branchMatch ? branchMatch[1] : 'main',
-        shallowClone: body.includes('shallow: true'),
-      },
-    };
-  }
-
-  const inputMatch = body.match(/input\s+message:\s*['"]([^'"]+)['"]/);
-  if (inputMatch) {
-    const okMatch = body.match(/ok:\s*['"]([^'"]+)['"]/);
-    return {
-      type: 'approval_gate',
-      config: {
-        message: inputMatch[1],
-        okLabel: okMatch ? okMatch[1] : 'Approve',
-      },
-    };
-  }
-
-  const archiveMatch = body.match(/archiveArtifacts\s+artifacts:\s*['"]([^'"]+)['"]/);
-  if (archiveMatch) {
-    return {
-      type: 'archive_artifacts',
-      config: {
-        pattern: archiveMatch[1],
-        allowEmpty: body.includes('allowEmptyArchive: true'),
-      },
-    };
-  }
-
-  const shSingle = body.match(/sh\s+['"]([^'"]+)['"]/);
-  if (shSingle) {
-    const cmd = shSingle[1];
-    if (cmd.includes('npm test') || cmd === 'pytest' || cmd === 'mvn test') {
-      const framework =
-        cmd === 'pytest' ? 'python-pytest' : cmd === 'mvn test' ? 'java-maven' : 'npm-test';
-      return {
-        type: 'run_tests',
-        config: { framework, customCommand: '', retryCount: 0 },
-      };
-    }
-    if (cmd.includes('docker build')) {
-      return {
-        type: 'build_docker',
-        config: { imageName: 'my-app', tag: 'latest', dockerfile: 'Dockerfile', pushToRegistry: false },
-      };
-    }
-    return {
-      type: 'run_command',
-      config: { command: cmd, workingDir: '.' },
-    };
-  }
-
-  const echoMatch = body.match(/echo\s+['"]([^'"]+)['"]/);
-  return {
-    type: 'run_command',
-    config: {
-      command: echoMatch ? `echo "${echoMatch[1]}"` : `echo "Running ${name}"`,
-      workingDir: '.',
-    },
   };
 }

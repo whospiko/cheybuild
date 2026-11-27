@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PIPELINE_TEMPLATES } from '../src/catalog/templates.js';
 import { compilePipelineGraph } from '../src/compiler/jenkinsfileCompiler.js';
 import { parseJenkinsfileToGraph } from '../src/compiler/jenkinsfileParser.js';
+import { executeLocalSandbox } from '../src/runner/localSandboxRunner.js';
 import { PipelineGraph } from '../src/types/pipeline.js';
 
 describe('Jenkinsfile Compiler & Reverse Parser', () => {
@@ -154,5 +155,229 @@ describe('Jenkinsfile Compiler & Reverse Parser', () => {
     expect(compiled.jenkinsfile).toContain('when { expression { return false } }');
     expect(compiled.jenkinsfile).toContain("when { branch 'main' }");
     expect(compiled.jenkinsfile).toContain("catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE')");
+  });
+
+  it('imports & compiles standard sequential Build -> Test -> Deploy + post { always } flow', () => {
+    const sequentialJenkinsfile = `pipeline {
+      agent any
+      stages {
+        stage('Build') {
+          steps {
+            echo 'Compiling application...'
+            sh 'mvn clean package'
+          }
+        }
+        stage('Test') {
+          steps {
+            echo 'Running unit tests...'
+            sh 'mvn test'
+          }
+        }
+        stage('Deploy') {
+          steps {
+            echo 'Deploying to production...'
+            sh './deploy.sh'
+          }
+        }
+      }
+      post {
+        always {
+          echo 'Pipeline finished. Cleaning up workspace...'
+        }
+      }
+    }`;
+
+    const graph = parseJenkinsfileToGraph(sequentialJenkinsfile);
+    expect(graph.nodes.map((n) => n.label)).toEqual([
+      'Manual Start',
+      'Build',
+      'Test',
+      'Deploy',
+      'Always Cleanup',
+    ]);
+    const postNode = graph.nodes.find((n) => n.type === 'post_action')!;
+    expect(postNode.config.condition).toBe('always');
+    expect(postNode.config.message).toContain('Pipeline finished. Cleaning up workspace...');
+
+    const compiled = compilePipelineGraph(graph);
+    expect(compiled.valid).toBe(true);
+    expect(compiled.stagesOrder).toEqual([['Build'], ['Test'], ['Deploy']]);
+    expect(compiled.jenkinsfile).toContain("stage('Build')");
+    expect(compiled.jenkinsfile).toContain('mvn clean package');
+    expect(compiled.jenkinsfile).toContain("stage('Test')");
+    expect(compiled.jenkinsfile).toContain("stage('Deploy')");
+    expect(compiled.jenkinsfile).toContain('post {');
+    expect(compiled.jenkinsfile).toContain('always {');
+  });
+
+  it('imports & compiles parallel branches with failFast true into a visual diamond graph', () => {
+    const parallelJenkinsfile = `pipeline {
+      agent any
+      stages {
+        stage('Build') {
+          steps { echo 'Building code...' }
+        }
+        stage('Quality Checks') {
+          parallel failFast: true {
+            stage('Unit Tests') { steps { echo 'Running unit tests...' } }
+            stage('Integration Tests') { steps { echo 'Running integration tests...' } }
+            stage('Static Analysis') { steps { echo 'Checking code style...' } }
+          }
+        }
+        stage('Deploy') {
+          steps { echo 'Deploying...' }
+        }
+      }
+    }`;
+
+    const graph = parseJenkinsfileToGraph(parallelJenkinsfile);
+    expect(graph.settings.parallelFailFast).toBe(true);
+
+    const buildNode = graph.nodes.find((n) => n.label === 'Build')!;
+    const unitNode = graph.nodes.find((n) => n.label === 'Unit Tests')!;
+    const intNode = graph.nodes.find((n) => n.label === 'Integration Tests')!;
+    const lintNode = graph.nodes.find((n) => n.label === 'Static Analysis')!;
+    const deployNode = graph.nodes.find((n) => n.label === 'Deploy')!;
+
+    expect(unitNode.position.x).toBe(intNode.position.x);
+    expect(intNode.position.x).toBe(lintNode.position.x);
+    expect(graph.edges.some((e) => e.source === buildNode.id && e.target === unitNode.id)).toBe(true);
+    expect(graph.edges.some((e) => e.source === buildNode.id && e.target === intNode.id)).toBe(true);
+    expect(graph.edges.some((e) => e.source === buildNode.id && e.target === lintNode.id)).toBe(true);
+    expect(graph.edges.some((e) => e.source === lintNode.id && e.target === deployNode.id)).toBe(true);
+
+    const compiled = compilePipelineGraph(graph);
+    expect(compiled.valid).toBe(true);
+    expect(compiled.stagesOrder).toEqual([
+      ['Build'],
+      ['Unit Tests', 'Integration Tests', 'Static Analysis'],
+      ['Deploy'],
+    ]);
+    expect(compiled.jenkinsfile).toContain('failFast true');
+    expect(compiled.jenkinsfile).toContain('parallel {');
+  });
+
+  it('enforces sequential stage gating, post-actions, and parallel failFast in sandbox execution', async () => {
+    const seqGraph: PipelineGraph = {
+      version: '1.0',
+      settings: {
+        agent: { type: 'any' },
+        environment: [],
+        timeoutMinutes: 5,
+        disableConcurrentBuilds: false,
+        cleanWorkspaceBeforeBuild: false,
+        parallelFailFast: false,
+      },
+      nodes: [
+        {
+          id: 'b',
+          type: 'run_command',
+          label: 'Build',
+          position: { x: 0, y: 0 },
+          config: { command: 'exit 1', workingDir: '.' },
+        },
+        {
+          id: 't',
+          type: 'run_command',
+          label: 'Test',
+          position: { x: 380, y: 0 },
+          config: { command: 'echo SHOULD_NOT_RUN', workingDir: '.' },
+        },
+        {
+          id: 'p',
+          type: 'post_action',
+          label: 'Always Cleanup',
+          position: { x: 760, y: 0 },
+          config: { condition: 'always', cleanWorkspace: false, message: 'Cleanup done' },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'b', target: 't' },
+        { id: 'e2', source: 't', target: 'p' },
+      ],
+    };
+
+    let seqLogs = '';
+    const seqCompiled = compilePipelineGraph(seqGraph);
+    const seqRes = await executeLocalSandbox(
+      'test-seq-fail',
+      seqGraph,
+      seqCompiled.stagesOrder,
+      false,
+      new AbortController().signal,
+      {
+        onLog: (c) => {
+          seqLogs += c;
+        },
+        onStagesUpdate: () => undefined,
+      }
+    );
+    expect(seqRes.status).toBe('failed');
+    expect(seqRes.stages.find((s) => s.name === 'Build')?.status).toBe('failed');
+    expect(seqRes.stages.find((s) => s.name === 'Test')?.status).toBe('skipped');
+    expect(seqLogs).toContain('[post:always] Cleanup done');
+
+    // Now test parallel failFast aborts slow sibling branch immediately
+    const parGraph: PipelineGraph = {
+      version: '1.0',
+      settings: {
+        agent: { type: 'any' },
+        environment: [],
+        timeoutMinutes: 5,
+        disableConcurrentBuilds: false,
+        cleanWorkspaceBeforeBuild: false,
+        parallelFailFast: true,
+      },
+      nodes: [
+        {
+          id: 'fast-fail',
+          type: 'run_command',
+          label: 'Fast Failing Branch',
+          position: { x: 200, y: 100 },
+          config: { command: 'exit 1', workingDir: '.' },
+        },
+        {
+          id: 'slow-sib',
+          type: 'run_command',
+          label: 'Slow Sibling Branch',
+          position: { x: 200, y: 260 },
+          config: { command: 'sleep 5 && echo SLOW_DONE', workingDir: '.' },
+        },
+        {
+          id: 'post',
+          type: 'post_action',
+          label: 'Always Cleanup',
+          position: { x: 600, y: 180 },
+          config: { condition: 'always', cleanWorkspace: false, message: 'Post after failFast' },
+        },
+      ],
+      edges: [
+        { id: 'pe1', source: 'fast-fail', target: 'post' },
+        { id: 'pe2', source: 'slow-sib', target: 'post' },
+      ],
+    };
+
+    let parLogs = '';
+    const startMs = Date.now();
+    const parCompiled = compilePipelineGraph(parGraph);
+    const parRes = await executeLocalSandbox(
+      'test-par-failfast',
+      parGraph,
+      parCompiled.stagesOrder,
+      false,
+      new AbortController().signal,
+      {
+        onLog: (c) => {
+          parLogs += c;
+        },
+        onStagesUpdate: () => undefined,
+      }
+    );
+    expect(Date.now() - startMs).toBeLessThan(2500);
+    expect(parRes.status).toBe('failed');
+    expect(parRes.stages.find((s) => s.name === 'Fast Failing Branch')?.status).toBe('failed');
+    expect(parRes.stages.find((s) => s.name === 'Slow Sibling Branch')?.status).toBe('skipped');
+    expect(parLogs).toContain('[FAIL-FAST]');
+    expect(parLogs).toContain('[post:always] Post after failFast');
   });
 });

@@ -47,6 +47,7 @@ export interface PipelineSettings {
   timeoutMinutes: number;
   disableConcurrentBuilds: boolean;
   cleanWorkspaceBeforeBuild: boolean;
+  parallelFailFast?: boolean;
 }
 
 export interface PipelineNodePosition {
@@ -243,6 +244,7 @@ export const PipelineSettingsSchema = z.object({
   timeoutMinutes: z.number().int().min(1).max(1440).default(30),
   disableConcurrentBuilds: z.boolean().default(true),
   cleanWorkspaceBeforeBuild: z.boolean().default(false),
+  parallelFailFast: z.boolean().default(false),
 });
 
 export const PipelineGraphSchema = z.object({
@@ -253,6 +255,7 @@ export const PipelineGraphSchema = z.object({
     timeoutMinutes: 30,
     disableConcurrentBuilds: true,
     cleanWorkspaceBeforeBuild: false,
+    parallelFailFast: false,
   }),
   nodes: z.array(PipelineNodeSchema),
   edges: z.array(PipelineEdgeSchema),

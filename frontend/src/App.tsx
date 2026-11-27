@@ -82,6 +82,7 @@ const DEFAULT_SETTINGS: PipelineSettings = {
   timeoutMinutes: 30,
   disableConcurrentBuilds: true,
   cleanWorkspaceBeforeBuild: false,
+  parallelFailFast: false,
 };
 
 function toFlowEdges(

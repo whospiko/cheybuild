@@ -474,7 +474,7 @@ export function InspectorPanel({
                 </label>
               </div>
 
-              <div className="field-group-lg" style={{ marginBottom: 0 }}>
+              <div className="field-group-lg">
                 <label className="checkbox-row">
                   <input
                     type="checkbox"
@@ -485,6 +485,22 @@ export function InspectorPanel({
                   />
                   <span>Clean workspace before build starts</span>
                 </label>
+              </div>
+
+              <div className="field-group-lg" style={{ marginBottom: 0 }}>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.parallelFailFast)}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, parallelFailFast: e.target.checked })
+                    }
+                  />
+                  <span>Abort parallel branches on failure (failFast)</span>
+                </label>
+                <div className="field-help">
+                  Adds <code>failFast true</code> to parallel groups so one failing branch aborts sibling branches.
+                </div>
               </div>
             </div>
 
