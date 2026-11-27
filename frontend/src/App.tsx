@@ -164,6 +164,7 @@ export function App() {
   const connectingStartRef = useRef<{ nodeId: string; handleType: 'source' | 'target' } | null>(
     null
   );
+  const reconnectingEdgeRef = useRef<{ edge: Edge; handleType: 'source' | 'target' } | null>(null);
   const [undoStack, setUndoStack] = useState<Array<{ nodes: Node<PipelineFlowNodeData>[]; edges: Edge[] }>>([]);
   const [redoStack, setRedoStack] = useState<Array<{ nodes: Node<PipelineFlowNodeData>[]; edges: Edge[] }>>([]);
   const [activeRun, setActiveRun] = useState<PipelineRunRecord | null>(null);
@@ -683,23 +684,37 @@ export function App() {
     (connection: Connection) => {
       if (!connection.source || !connection.target) return;
       const start = connectingStartRef.current;
-      // If user dragged from a blue target handle to a green source handle, normalize forward
+      // If user dragged or click-connected from a blue target handle to a green source handle, normalize forward
       if (start?.handleType === 'target' && start.nodeId === connection.source) {
         connectNodesCleanly(connection.target, connection.source);
       } else {
         connectNodesCleanly(connection.source, connection.target);
       }
+      connectingStartRef.current = null;
     },
     [connectNodesCleanly]
   );
 
-  const onReconnect = useCallback(
-    (oldEdge: Edge, newConnection: Connection) => {
-      if (!newConnection.source || !newConnection.target) return;
-      if (newConnection.source === newConnection.target) return;
+  const moveEdgeEndpoint = useCallback(
+    (oldEdge: Edge, nextSource: string, nextTarget: string) => {
+      if (!nextSource || !nextTarget || nextSource === nextTarget) return;
+      const srcNode = nodesRef.current.find((n) => n.id === nextSource);
+      const tgtNode = nodesRef.current.find((n) => n.id === nextTarget);
+      if (srcNode?.data.blockType === 'post_action') return;
+      if (tgtNode?.data.blockType.startsWith('trigger_')) return;
+
+      const duplicate = edgesRef.current.some(
+        (e) => e.id !== oldEdge.id && e.source === nextSource && e.target === nextTarget
+      );
+      if (duplicate) return;
+
       pushUndo();
       setEdges((eds) =>
-        reconnectEdge(oldEdge, newConnection, eds).map((e) => ({
+        reconnectEdge(
+          oldEdge,
+          { source: nextSource, target: nextTarget, sourceHandle: null, targetHandle: null },
+          eds
+        ).map((e) => ({
           ...e,
           type: 'pipelineEdge',
           animated: true,
@@ -713,6 +728,14 @@ export function App() {
       setDirty(true);
     },
     [handleDeleteEdge, handleInsertBetweenPrompt, pushUndo, setEdges]
+  );
+
+  const onReconnect = useCallback(
+    (oldEdge: Edge, newConnection: Connection) => {
+      if (!newConnection.source || !newConnection.target) return;
+      moveEdgeEndpoint(oldEdge, newConnection.source, newConnection.target);
+    },
+    [moveEdgeEndpoint]
   );
 
   const handleQuickAddSelect = (type: BlockType) => {
@@ -1154,6 +1177,7 @@ export function App() {
               maxZoom={2.5}
               connectionMode={ConnectionMode.Loose}
               connectionRadius={35}
+              reconnectRadius={18}
               edgesReconnectable={!canvasLocked}
               connectionLineStyle={{ stroke: 'var(--primary)', strokeWidth: 2 }}
               nodesDraggable={!canvasLocked}
@@ -1171,6 +1195,41 @@ export function App() {
               }}
               onConnect={onConnect}
               onReconnect={onReconnect}
+              onReconnectStart={(_e, edge, handleType) => {
+                reconnectingEdgeRef.current = { edge, handleType };
+              }}
+              onReconnectEnd={(event, edge, handleType, connectionState) => {
+                const reconnecting = reconnectingEdgeRef.current;
+                reconnectingEdgeRef.current = null;
+                if (connectionState?.isValid || !reconnecting) return;
+
+                const clientEvent = 'changedTouches' in event ? event.changedTouches[0] : event;
+                const elemUnderPointer = document.elementFromPoint(
+                  clientEvent.clientX,
+                  clientEvent.clientY
+                ) as HTMLElement | null;
+                const nodeEl = elemUnderPointer?.closest('.react-flow__node[data-id]') as
+                  | HTMLElement
+                  | null;
+                const droppedNodeId = nodeEl?.getAttribute('data-id');
+
+                if (droppedNodeId) {
+                  // handleType is the anchor handle that stayed fixed (opposite of the dragged endpoint)
+                  if (handleType === 'source' && droppedNodeId !== edge.source) {
+                    moveEdgeEndpoint(edge, edge.source, droppedNodeId);
+                  } else if (handleType === 'target' && droppedNodeId !== edge.target) {
+                    moveEdgeEndpoint(edge, droppedNodeId, edge.target);
+                  }
+                }
+              }}
+              onClickConnectStart={(_e, params) => {
+                if (params.nodeId && params.handleType) {
+                  connectingStartRef.current = {
+                    nodeId: params.nodeId,
+                    handleType: params.handleType,
+                  };
+                }
+              }}
               onConnectStart={(_e, params) => {
                 if (params.nodeId && params.handleType) {
                   connectingStartRef.current = {
@@ -1184,6 +1243,7 @@ export function App() {
               onConnectEnd={(event, connectionState) => {
                 const start = connectingStartRef.current;
                 connectingStartRef.current = null;
+                if (reconnectingEdgeRef.current) return;
                 if (!start || !rfInstance) return;
                 if (connectionState?.isValid) return;
 

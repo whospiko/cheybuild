@@ -31,17 +31,20 @@ export function PipelineEdgeLine({
   });
 
   const edgeData = (data ?? {}) as PipelineEdgeData;
+  const wireDistance = Math.hypot(targetX - sourceX, targetY - sourceY);
+  const showControls = Boolean(selected || wireDistance >= 75);
 
   return (
     <>
       <BaseEdge path={edgePath} markerEnd={markerEnd} style={style} />
-      <EdgeLabelRenderer>
-        <div
-          className={`edge-action-pill nodrag nopan ${selected ? 'selected' : ''}`}
-          style={{
-            transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
-          }}
-        >
+      {showControls && (
+        <EdgeLabelRenderer>
+          <div
+            className={`edge-action-pill nodrag nopan ${selected ? 'selected' : ''}`}
+            style={{
+              transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
+            }}
+          >
           <button
             type="button"
             className="edge-btn edge-btn-add"
@@ -66,6 +69,7 @@ export function PipelineEdgeLine({
           </button>
         </div>
       </EdgeLabelRenderer>
+      )}
     </>
   );
 }

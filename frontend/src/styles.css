@@ -871,6 +871,17 @@ textarea {
   box-shadow: 0 0 0 4px color-mix(in oklch, var(--ring) 32%, transparent);
 }
 
+.react-flow__edgeupdater {
+  cursor: grab;
+  pointer-events: all;
+}
+
+.react-flow__edgeupdater:hover {
+  fill: color-mix(in oklch, var(--primary) 24%, transparent);
+  stroke: var(--primary);
+  stroke-width: 1.5;
+}
+
 .flow-node-card:hover .node-add-next-btn,
 .flow-node-card.selected .node-add-next-btn {
   opacity: 1;
