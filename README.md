@@ -1,6 +1,12 @@
-# Jenkins Drag & Drop — Beginner CI/CD Studio & Backend-as-a-Service
+# CheyBuild
 
-A beginner-friendly **Backend-as-a-Service (BaaS)** and **Prebuilt Drag-and-Drop Visual Pipeline Studio** powered by **Jenkins Core**. Users build CI/CD pipelines visually by dragging and connecting prebuilt blocks—no Groovy or `Jenkinsfile` coding required.
+**Open-source Jenkins visual pipeline builder** — a beginner-friendly **Backend-as-a-Service (BaaS)** and **Drag-and-Drop Visual Pipeline Studio** powered by **Jenkins Core**. Users build CI/CD pipelines visually by dragging and connecting prebuilt blocks—no Groovy or `Jenkinsfile` coding required.
+
+### Name Meaning
+- **Chey (ជ័យ)** = Victory / Triumph
+- **Build** = Building software and successful pipelines
+
+**Repository:** `cheybuild`
 
 ---
 
@@ -14,8 +20,8 @@ A beginner-friendly **Backend-as-a-Service (BaaS)** and **Prebuilt Drag-and-Drop
   - **Dual Execution Engine & Live SSE Logs** (`/api/pipelines/:id/runs`, `/api/runs/:runId/stream`): Run pipelines directly on **Jenkins Core** or instantly in the built-in **Local Sandbox** without needing Jenkins running first.
   - **Interactive OpenAPI Docs**: Available at `http://localhost:4000/docs` (`/api/openapi.json`).
 
-- **`frontend/` (Visual Studio — React + TypeScript + `@xyflow/react`)**
-  - Uses `@xyflow/react` as the prebuilt drag-and-drop node canvas with zoom, pan, minimap, and animated edge connections.
+- **`frontend/` (CheyBuild Visual Studio — React + TypeScript + `@xyflow/react`)**
+  - Uses `@xyflow/react` as the drag-and-drop node canvas with zoom, pan, minimap, auto-layout, and animated edge connections.
   - Zero-code dynamic forms for every block, 1-click starter templates, live `Jenkinsfile` & `config.xml` inspector, Jenkins Core connection settings modal, and a live streaming execution console.
 
 - **`jenkins-core/` (Turnkey Jenkins Core Container)**
@@ -34,7 +40,7 @@ npm run install:all
 # 2. Start Backend BaaS (http://localhost:4000)
 npm run dev:backend
 
-# 3. Start Drag & Drop Studio UI (http://localhost:5173)
+# 3. Start CheyBuild Studio UI (http://localhost:5173)
 npm run dev:frontend
 ```
 
@@ -46,7 +52,7 @@ Open **http://localhost:5173** in your browser. You can immediately drag blocks,
 docker compose up --build
 ```
 
-- **Drag & Drop Studio UI**: http://localhost:5173
+- **CheyBuild Studio UI**: http://localhost:5173
 - **BaaS API & Docs**: http://localhost:4000/docs
 - **Jenkins Core Controller**: http://localhost:8080 (`admin` / `admin123`)
 
@@ -59,3 +65,23 @@ npm test
 npm run typecheck
 npm run build
 ```
+
+---
+
+## 🤝 Contributing
+
+Contributions are currently **closed** while CheyBuild is in active early development ahead of its first public release.
+
+---
+
+## 📄 License
+
+This project is open source. The license will be specified before the first public release.
+
+---
+
+## 🇰🇭 Made in Cambodia
+
+**CheyBuild** — *Build with Victory.*
+
+Created with ❤️ by Cambodian developers, for developers around the world.
