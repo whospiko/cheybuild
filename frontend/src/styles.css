@@ -286,13 +286,27 @@ textarea {
   min-height: 0;
 }
 
-.sidebar-right {
+.inspector-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
   width: 360px;
-  background: var(--bg-panel);
+  background: rgba(17, 24, 39, 0.96);
+  backdrop-filter: blur(10px);
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  flex-shrink: 0;
+  z-index: 20;
+  transform: translateX(100%);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s;
+  pointer-events: none;
+}
+
+.inspector-drawer.open {
+  transform: translateX(0);
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.45);
+  pointer-events: auto;
 }
 
 /* Tabs */

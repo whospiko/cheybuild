@@ -15,6 +15,7 @@ import {
   useNodesState,
 } from '@xyflow/react';
 import {
+  Code2,
   CopyPlus,
   EyeOff,
   FileCode,
@@ -28,6 +29,7 @@ import {
   Redo2,
   Save,
   Server,
+  Settings,
   Trash2,
   Undo2,
   Unlock,
@@ -38,7 +40,7 @@ import {
 import { baasApi } from './api/client';
 import { BlockPalette } from './components/BlockPalette';
 import { ImportModal } from './components/ImportModal';
-import { InspectorPanel } from './components/InspectorPanel';
+import { InspectorPanel, InspectorTab } from './components/InspectorPanel';
 import { JenkinsModal } from './components/JenkinsModal';
 import { NodeDetailModal } from './components/NodeDetailModal';
 import { PipelineEdgeData, PipelineEdgeLine } from './components/PipelineEdgeLine';
@@ -124,6 +126,8 @@ export function App() {
 
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('block');
   const [showMiniMap, setShowMiniMap] = useState(true);
   const [canvasLocked, setCanvasLocked] = useState(false);
   const [nodeModalId, setNodeModalId] = useState<string | null>(null);
@@ -336,7 +340,8 @@ export function App() {
           onDeleteEdge: handleDeleteEdge,
         })
       );
-      setSelectedNodeId(graph.nodes[0]?.id ?? null);
+      setSelectedNodeId(null);
+      setInspectorOpen(false);
       setUndoStack([]);
       setRedoStack([]);
     },
@@ -1102,7 +1107,15 @@ export function App() {
                   });
                 }
               }}
-              onNodeClick={(_e, node) => setSelectedNodeId(node.id)}
+              onNodeClick={(_e, node) => {
+                setSelectedNodeId(node.id);
+                setInspectorTab('block');
+                setInspectorOpen(true);
+              }}
+              onPaneClick={() => {
+                setSelectedNodeId(null);
+                setInspectorOpen(false);
+              }}
               onNodeDoubleClick={(_e, node) => {
                 setSelectedNodeId(node.id);
                 setNodeModalId(node.id);
@@ -1159,7 +1172,15 @@ export function App() {
                   </button>
                 )}
               </Panel>
-              <Panel position="top-right" style={{ margin: '12px 12px 0 0', display: 'flex', gap: 6 }}>
+              <Panel
+                position="top-right"
+                style={{
+                  margin: `12px ${inspectorOpen ? 372 : 12}px 0 0`,
+                  display: 'flex',
+                  gap: 6,
+                  transition: 'margin 0.2s ease',
+                }}
+              >
                 <button
                   type="button"
                   className="btn btn-sm minimap-toggle-btn"
@@ -1194,6 +1215,36 @@ export function App() {
                 >
                   <LocateFixed size={12} /> Back to Pipeline
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-sm minimap-toggle-btn"
+                  onClick={() => {
+                    if (inspectorOpen && inspectorTab === 'settings') {
+                      setInspectorOpen(false);
+                    } else {
+                      setInspectorTab('settings');
+                      setInspectorOpen(true);
+                    }
+                  }}
+                  title="Pipeline Agent & Environment Settings"
+                >
+                  <Settings size={12} /> Settings
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm minimap-toggle-btn"
+                  onClick={() => {
+                    if (inspectorOpen && inspectorTab === 'code') {
+                      setInspectorOpen(false);
+                    } else {
+                      setInspectorTab('code');
+                      setInspectorOpen(true);
+                    }
+                  }}
+                  title="Preview Generated Jenkinsfile & XML"
+                >
+                  <Code2 size={12} /> Jenkinsfile
+                </button>
               </Panel>
               {showMiniMap && (
                 <MiniMap
@@ -1207,14 +1258,16 @@ export function App() {
                     background: '#0f172a',
                     border: '1px solid #334155',
                     borderRadius: 8,
-                    margin: '0 12px 30px 0',
+                    margin: `0 ${inspectorOpen ? 372 : 12}px 30px 0`,
+                    transition: 'margin 0.2s ease',
                   }}
                 />
               )}
               <Panel
                 position="bottom-right"
                 style={{
-                  margin: showMiniMap ? '0 14px 118px 0' : '0 12px 30px 0',
+                  margin: `0 ${inspectorOpen ? 374 : 12}px ${showMiniMap ? 118 : 30}px 0`,
+                  transition: 'margin 0.2s ease',
                 }}
               >
                 <button
@@ -1228,6 +1281,31 @@ export function App() {
                 </button>
               </Panel>
             </ReactFlow>
+
+            <InspectorPanel
+              open={inspectorOpen}
+              activeTab={inspectorTab}
+              onTabChange={setInspectorTab}
+              onClose={() => setInspectorOpen(false)}
+              selectedNode={selectedPipelineNode}
+              blockDefinition={selectedPipelineNode ? blockMap.get(selectedPipelineNode.type) ?? null : null}
+              stageResult={findStageResultForNode(selectedPipelineNode)}
+              testingNode={Boolean(selectedPipelineNode && testingNodeId === selectedPipelineNode.id)}
+              settings={settings}
+              compiled={compiled}
+              onUpdateNode={handleUpdateNode}
+              onTestNode={(id) => void handleTestSingleNode(id)}
+              onOpenNodeModal={(id) => setNodeModalId(id)}
+              onUpdateSettings={(next) => {
+                setSettings(next);
+                setDirty(true);
+              }}
+              onSelectNode={(id) => {
+                setSelectedNodeId(id);
+                setInspectorTab('block');
+                setInspectorOpen(true);
+              }}
+            />
           </div>
 
           <RunConsoleDrawer
@@ -1242,23 +1320,6 @@ export function App() {
             onStopRun={(id) => void baasApi.stopRun(id)}
           />
         </div>
-
-        <InspectorPanel
-          selectedNode={selectedPipelineNode}
-          blockDefinition={selectedPipelineNode ? blockMap.get(selectedPipelineNode.type) ?? null : null}
-          stageResult={findStageResultForNode(selectedPipelineNode)}
-          testingNode={Boolean(selectedPipelineNode && testingNodeId === selectedPipelineNode.id)}
-          settings={settings}
-          compiled={compiled}
-          onUpdateNode={handleUpdateNode}
-          onTestNode={(id) => void handleTestSingleNode(id)}
-          onOpenNodeModal={(id) => setNodeModalId(id)}
-          onUpdateSettings={(next) => {
-            setSettings(next);
-            setDirty(true);
-          }}
-          onSelectNode={(id) => setSelectedNodeId(id)}
-        />
       </div>
 
       {quickAddState && (

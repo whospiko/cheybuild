@@ -12,6 +12,7 @@ import {
   Settings,
   Sliders,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   BlockDefinition,
@@ -21,7 +22,13 @@ import {
   StageRunState,
 } from '../types';
 
+export type InspectorTab = 'block' | 'settings' | 'code';
+
 interface InspectorPanelProps {
+  open: boolean;
+  activeTab: InspectorTab;
+  onTabChange: (tab: InspectorTab) => void;
+  onClose: () => void;
   selectedNode: PipelineNode | null;
   blockDefinition: BlockDefinition | null;
   stageResult: StageRunState | null;
@@ -41,6 +48,10 @@ interface InspectorPanelProps {
 }
 
 export function InspectorPanel({
+  open,
+  activeTab,
+  onTabChange,
+  onClose,
   selectedNode,
   blockDefinition,
   stageResult,
@@ -53,7 +64,8 @@ export function InspectorPanel({
   onUpdateSettings,
   onSelectNode,
 }: InspectorPanelProps) {
-  const [tab, setTab] = useState<'block' | 'settings' | 'code'>('block');
+  const tab = activeTab;
+  const setTab = onTabChange;
   const [codeView, setCodeView] = useState<'jenkinsfile' | 'xml'>('jenkinsfile');
   const [copied, setCopied] = useState(false);
 
@@ -81,8 +93,8 @@ export function InspectorPanel({
   const errorCount = compiled?.diagnostics.filter((d) => d.severity === 'error').length ?? 0;
 
   return (
-    <aside className="sidebar-right">
-      <div className="tab-bar">
+    <aside className={`inspector-drawer ${open ? 'open' : ''}`} aria-hidden={!open}>
+      <div className="tab-bar" style={{ alignItems: 'center' }}>
         <button
           type="button"
           className={`tab-btn ${tab === 'block' ? 'active' : ''}`}
@@ -104,6 +116,15 @@ export function InspectorPanel({
         >
           <Code2 size={13} /> Jenkinsfile
           {errorCount > 0 && <span className="badge badge-red">{errorCount}</span>}
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          onClick={onClose}
+          title="Close Panel"
+          style={{ padding: '5px 7px' }}
+        >
+          <X size={14} />
         </button>
       </div>
 
