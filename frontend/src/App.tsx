@@ -123,6 +123,7 @@ export function App() {
   const [importModalOpen, setImportModalOpen] = useState(false);
 
   const [consoleOpen, setConsoleOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [showMiniMap, setShowMiniMap] = useState(true);
   const [canvasLocked, setCanvasLocked] = useState(false);
   const [nodeModalId, setNodeModalId] = useState<string | null>(null);
@@ -982,23 +983,6 @@ export function App() {
       )}
 
       <div className="workspace-body">
-        <BlockPalette
-          categories={categories}
-          blocks={blocks}
-          templates={templates}
-          onQuickAddBlock={(type) => {
-            const x = 160 + nodes.length * 40;
-            const y = 140 + (nodes.length % 3) * 60;
-            addBlockAtPosition(type, { x, y });
-          }}
-          onLoadTemplate={(tpl) => {
-            setPipelineName(tpl.name);
-            applyGraphToCanvas(tpl.graph, blockMap);
-            setDirty(true);
-            showToast(`Loaded "${tpl.name}" template`);
-          }}
-        />
-
         <div className="canvas-column">
           <div
             className="canvas-wrapper"
@@ -1008,9 +992,70 @@ export function App() {
             }}
             onDrop={onDrop}
           >
+            <BlockPalette
+              open={paletteOpen}
+              categories={categories}
+              blocks={blocks}
+              templates={templates}
+              onQuickAddBlock={(type) => {
+                const selected = nodes.find((n) => n.id === selectedNodeId);
+                if (selected && selected.data.blockType !== 'post_action') {
+                  const newId = addBlockAtPosition(type, {
+                    x: selected.position.x + 290,
+                    y: selected.position.y,
+                  });
+                  if (newId) {
+                    setEdges((eds) => [
+                      ...eds,
+                      {
+                        id: `e-${Date.now()}`,
+                        source: selected.id,
+                        target: newId,
+                        type: 'pipelineEdge',
+                        animated: true,
+                        style: { stroke: '#60a5fa', strokeWidth: 2 },
+                        data: {
+                          onInsertBetween: handleInsertBetweenPrompt,
+                          onDeleteEdge: handleDeleteEdge,
+                        },
+                      },
+                    ]);
+                  }
+                } else {
+                  const x = 140 + nodes.length * 40;
+                  const y = 160 + (nodes.length % 3) * 60;
+                  addBlockAtPosition(type, { x, y });
+                }
+              }}
+              onLoadTemplate={(tpl) => {
+                setPipelineName(tpl.name);
+                applyGraphToCanvas(tpl.graph, blockMap);
+                setDirty(true);
+                setPaletteOpen(false);
+                showToast(`Loaded "${tpl.name}" template`);
+              }}
+              onClose={() => setPaletteOpen(false)}
+            />
+
+            {nodes.length === 0 && (
+              <div className="canvas-empty-cta">
+                <button
+                  type="button"
+                  className="canvas-empty-cta-btn"
+                  onClick={() => setPaletteOpen(true)}
+                  title="Add first block"
+                >
+                  <Plus size={26} />
+                </button>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  Add first pipeline step...
+                </div>
+              </div>
+            )}
+
             <div className="canvas-empty-hint">
-              Drag blocks from the left, connect right dot → left dot to order stages (or branch for
-              parallel!)
+              Click <strong>+</strong> to open Blocks &amp; Templates, or double-click any block to
+              edit &amp; test
             </div>
             <ReactFlow
               colorMode="dark"
@@ -1101,6 +1146,19 @@ export function App() {
                   {canvasLocked ? <Lock size={13} /> : <Unlock size={13} />}
                 </ControlButton>
               </Controls>
+              <Panel position="top-left" style={{ margin: '12px 0 0 12px' }}>
+                {!paletteOpen && (
+                  <button
+                    type="button"
+                    className="n8n-plus-trigger"
+                    onClick={() => setPaletteOpen(true)}
+                    title="Open Blocks & Templates Drawer"
+                    aria-label="Open Blocks & Templates Drawer"
+                  >
+                    <Plus size={18} />
+                  </button>
+                )}
+              </Panel>
               <Panel position="top-right" style={{ margin: '12px 12px 0 0', display: 'flex', gap: 6 }}>
                 <button
                   type="button"

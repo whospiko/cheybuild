@@ -1,22 +1,26 @@
 import { useState } from 'react';
-import { Layers, Plus, Search, Sparkles } from 'lucide-react';
+import { Layers, Plus, Search, Sparkles, X } from 'lucide-react';
 import { BlockDefinition, BlockType, CategoryMeta, PipelineTemplate } from '../types';
 import { BlockIcon } from './BlockIcon';
 
 interface BlockPaletteProps {
+  open: boolean;
   categories: CategoryMeta[];
   blocks: BlockDefinition[];
   templates: PipelineTemplate[];
   onQuickAddBlock: (type: BlockType) => void;
   onLoadTemplate: (template: PipelineTemplate) => void;
+  onClose: () => void;
 }
 
 export function BlockPalette({
+  open,
   categories,
   blocks,
   templates,
   onQuickAddBlock,
   onLoadTemplate,
+  onClose,
 }: BlockPaletteProps) {
   const [tab, setTab] = useState<'blocks' | 'templates'>('blocks');
   const [search, setSearch] = useState('');
@@ -30,14 +34,14 @@ export function BlockPalette({
   );
 
   return (
-    <aside className="sidebar-left">
-      <div className="tab-bar">
+    <aside className={`palette-drawer ${open ? 'open' : ''}`} aria-hidden={!open}>
+      <div className="tab-bar" style={{ alignItems: 'center' }}>
         <button
           type="button"
           className={`tab-btn ${tab === 'blocks' ? 'active' : ''}`}
           onClick={() => setTab('blocks')}
         >
-          <Layers size={13} /> Drag Blocks
+          <Layers size={13} /> Blocks
         </button>
         <button
           type="button"
@@ -45,6 +49,15 @@ export function BlockPalette({
           onClick={() => setTab('templates')}
         >
           <Sparkles size={13} /> Templates
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          onClick={onClose}
+          title="Close Drawer"
+          style={{ padding: '5px 7px' }}
+        >
+          <X size={14} />
         </button>
       </div>
 
