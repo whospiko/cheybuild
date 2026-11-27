@@ -366,6 +366,7 @@ export function compilePipelineGraph(graph: PipelineGraph): CompiledPipeline {
   const stageNodes = graph.nodes.filter((n) => !TRIGGER_TYPES.has(n.type) && !POST_TYPES.has(n.type));
 
   for (const node of graph.nodes) {
+    if (node.disabled) continue;
     diagnostics.push(...validateNodeConfig(node));
   }
 
@@ -496,16 +497,32 @@ export function compilePipelineGraph(graph: PipelineGraph): CompiledPipeline {
     lines.push('        }');
   }
 
+  const renderSingleStage = (node: PipelineNode, stageName: string, indent: string) => {
+    lines.push(`${indent}stage('${escapeGroovySingle(stageName)}') {`);
+    if (node.disabled) {
+      lines.push(`${indent}    // Disabled in Drag & Drop Studio`);
+      lines.push(`${indent}    when { expression { return false } }`);
+    } else if (node.whenBranch && node.whenBranch.trim()) {
+      lines.push(`${indent}    when { branch '${escapeGroovySingle(node.whenBranch.trim())}' }`);
+    }
+    lines.push(`${indent}    steps {`);
+    if (node.onError === 'continue') {
+      lines.push(`${indent}        catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {`);
+      lines.push(...renderStageSteps(node, `${indent}            `));
+      lines.push(`${indent}        }`);
+    } else {
+      lines.push(...renderStageSteps(node, `${indent}        `));
+    }
+    lines.push(`${indent}    }`);
+    lines.push(`${indent}}`);
+  };
+
   effectiveWaves.forEach((wave, waveIndex) => {
     if (wave.length === 1) {
       const node = wave[0];
       const stageName = uniqueStageName(node.label, usedStageNames);
       stagesOrder.push([stageName]);
-      lines.push(`        stage('${escapeGroovySingle(stageName)}') {`);
-      lines.push('            steps {');
-      lines.push(...renderStageSteps(node, '                '));
-      lines.push('            }');
-      lines.push('        }');
+      renderSingleStage(node, stageName, '        ');
     } else if (wave.length > 1) {
       const parallelGroupName = uniqueStageName(`Parallel Group ${waveIndex + 1}`, usedStageNames);
       const branchNames: string[] = [];
@@ -514,11 +531,7 @@ export function compilePipelineGraph(graph: PipelineGraph): CompiledPipeline {
       for (const node of wave) {
         const branchName = uniqueStageName(node.label, usedStageNames);
         branchNames.push(branchName);
-        lines.push(`                stage('${escapeGroovySingle(branchName)}') {`);
-        lines.push('                    steps {');
-        lines.push(...renderStageSteps(node, '                        '));
-        lines.push('                    }');
-        lines.push('                }');
+        renderSingleStage(node, branchName, '                ');
       }
       stagesOrder.push(branchNames);
       lines.push('            }');

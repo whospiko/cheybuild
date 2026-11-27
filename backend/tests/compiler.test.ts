@@ -116,4 +116,43 @@ describe('Jenkinsfile Compiler & Reverse Parser', () => {
     const recompiled = compilePipelineGraph(graph);
     expect(recompiled.valid).toBe(true);
   });
+
+  it('compiles n8n-style node flow controls: disabled, whenBranch, and onError continue', () => {
+    const graph: PipelineGraph = {
+      version: '1.0',
+      settings: {
+        agent: { type: 'any' },
+        environment: [],
+        timeoutMinutes: 15,
+        disableConcurrentBuilds: true,
+        cleanWorkspaceBeforeBuild: false,
+      },
+      nodes: [
+        {
+          id: 'n1',
+          type: 'run_command',
+          label: 'Disabled Step',
+          position: { x: 0, y: 0 },
+          disabled: true,
+          config: { command: '', workingDir: '.' },
+        },
+        {
+          id: 'n2',
+          type: 'run_command',
+          label: 'Main Deploy',
+          position: { x: 250, y: 0 },
+          whenBranch: 'main',
+          onError: 'continue',
+          config: { command: 'echo deploy', workingDir: '.' },
+        },
+      ],
+      edges: [{ id: 'e1', source: 'n1', target: 'n2' }],
+    };
+
+    const compiled = compilePipelineGraph(graph);
+    expect(compiled.valid).toBe(true);
+    expect(compiled.jenkinsfile).toContain('when { expression { return false } }');
+    expect(compiled.jenkinsfile).toContain("when { branch 'main' }");
+    expect(compiled.jenkinsfile).toContain("catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE')");
+  });
 });

@@ -116,6 +116,22 @@ describe('Jenkins Drag & Drop BaaS REST API', () => {
 
     expect(runState.status).toBe('success');
     expect(runState.logs).toContain('RESULT:BaaS-Works');
+    expect(runState.stages[0].logs).toContain('RESULT:BaaS-Works');
+
+    // Single-node step test (n8n-style Execute Step)
+    const stepTestRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/pipelines/${createdId}/nodes/s1/test`,
+    });
+    expect(stepTestRes.statusCode).toBe(202);
+    let stepRun = stepTestRes.json().run;
+    for (let i = 0; i < 30 && stepRun.status === 'running'; i += 1) {
+      await new Promise((r) => setTimeout(r, 80));
+      const check = await ctx.app.inject({ method: 'GET', url: `/api/runs/${stepRun.id}` });
+      stepRun = check.json().run;
+    }
+    expect(stepRun.status).toBe('success');
+    expect(stepRun.logs).toContain('RESULT:BaaS-Works');
 
     // Duplicate pipeline (bodyless POST)
     const dupRes = await ctx.app.inject({

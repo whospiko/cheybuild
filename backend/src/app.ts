@@ -292,6 +292,23 @@ export async function buildApp(config: AppConfig): Promise<BuiltApp> {
     }
   });
 
+  app.post('/api/pipelines/:id/nodes/:nodeId/test', async (request, reply) => {
+    const { id, nodeId } = request.params as { id: string; nodeId: string };
+    const pipeline = db.getPipeline(id);
+    if (!pipeline) {
+      return reply.code(404).send({ error: 'Pipeline not found' });
+    }
+    try {
+      const run = await runManager.startSingleNodeTest(pipeline, nodeId);
+      return reply.code(202).send({ run });
+    } catch (err) {
+      return reply.code(400).send({
+        error: 'Cannot test block',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
   app.get('/api/pipelines/:id/runs', async (request, reply) => {
     const { id } = request.params as { id: string };
     const pipeline = db.getPipeline(id);

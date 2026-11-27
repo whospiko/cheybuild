@@ -87,6 +87,86 @@ export class RunManager {
     return run;
   }
 
+  /**
+   * Executes a single block in isolation (n8n-style "Execute / Test Step").
+   */
+  async startSingleNodeTest(pipeline: PipelineRecord, nodeId: string): Promise<PipelineRunRecord> {
+    const targetNode = pipeline.graph.nodes.find((n) => n.id === nodeId);
+    if (!targetNode) {
+      throw new Error(`Block "${nodeId}" not found in pipeline.`);
+    }
+
+    const isolatedPipeline: PipelineRecord = {
+      ...pipeline,
+      graph: {
+        version: '1.0',
+        settings: pipeline.graph.settings,
+        nodes: [{ ...targetNode, disabled: false }],
+        edges: [],
+      },
+    };
+
+    if (targetNode.type.startsWith('trigger_') || targetNode.type === 'post_action') {
+      const stageName = targetNode.label.trim() || 'Step';
+      const now = new Date().toISOString();
+      const logLine = `[Step Test] "${stageName}" (${targetNode.type}) validated successfully.\n`;
+      const run = this.db.createRun({
+        pipelineId: pipeline.id,
+        pipelineName: `${pipeline.name} · Step: ${stageName}`,
+        targetMode: 'sandbox',
+        triggeredBy: 'node-test',
+        stages: [
+          {
+            id: 'stage-1',
+            nodeId: targetNode.id,
+            name: stageName,
+            status: 'success',
+            startedAt: now,
+            finishedAt: now,
+            durationMs: 1,
+            logs: logLine,
+          },
+        ],
+        jenkinsfileSnapshot: compilePipelineGraph(pipeline.graph).jenkinsfile,
+      });
+      return this.db.updateRun(run.id, {
+        status: 'success',
+        logs: logLine,
+        finishedAt: now,
+        durationMs: 1,
+      })!;
+    }
+
+    const compiled = compilePipelineGraph(isolatedPipeline.graph);
+    if (!compiled.valid) {
+      const firstErr = compiled.diagnostics.find((d) => d.severity === 'error');
+      throw new Error(firstErr?.message ?? 'Block has validation errors and cannot run.');
+    }
+
+    const stageName = targetNode.label.trim() || 'Stage';
+    const run = this.db.createRun({
+      pipelineId: pipeline.id,
+      pipelineName: `${pipeline.name} · Step: ${stageName}`,
+      targetMode: 'sandbox',
+      triggeredBy: 'node-test',
+      stages: [
+        {
+          id: 'stage-1',
+          nodeId: targetNode.id,
+          name: stageName,
+          status: 'pending',
+        },
+      ],
+      jenkinsfileSnapshot: compiled.jenkinsfile,
+    });
+
+    const controller = new AbortController();
+    this.abortControllers.set(run.id, controller);
+    void this.runInLocalSandbox(run, isolatedPipeline, compiled.stagesOrder, false, controller.signal);
+
+    return run;
+  }
+
   async abortRun(runId: string): Promise<PipelineRunRecord | null> {
     const run = this.db.getRun(runId);
     if (!run) return null;

@@ -82,6 +82,13 @@ export function buildOpenApiSpec(serverUrl = 'http://localhost:4000') {
           responses: { '202': { description: 'Run started' } },
         },
       },
+      '/api/pipelines/{id}/nodes/{nodeId}/test': {
+        post: {
+          tags: ['Runs'],
+          summary: 'Execute a single block in isolation (n8n-style step test)',
+          responses: { '202': { description: 'Step test started' } },
+        },
+      },
       '/api/runs/{runId}/stream': {
         get: {
           tags: ['Runs'],

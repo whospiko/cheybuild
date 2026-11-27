@@ -60,6 +60,10 @@ export interface PipelineNode {
   label: string;
   position: PipelineNodePosition;
   config: Record<string, unknown>;
+  disabled?: boolean;
+  onError?: 'stop' | 'continue';
+  whenBranch?: string;
+  notes?: string;
 }
 
 export interface PipelineEdge {
@@ -147,11 +151,13 @@ export type RunStatus = 'queued' | 'running' | 'success' | 'failed' | 'aborted';
 
 export interface StageRunState {
   id: string;
+  nodeId?: string;
   name: string;
   status: 'pending' | 'running' | 'success' | 'failed' | 'skipped';
   startedAt?: string;
   finishedAt?: string;
   durationMs?: number;
+  logs?: string;
 }
 
 export interface PipelineRunRecord {
@@ -205,6 +211,10 @@ export const PipelineNodeSchema = z.object({
     y: z.number(),
   }),
   config: z.record(z.unknown()).default({}),
+  disabled: z.boolean().optional(),
+  onError: z.enum(['stop', 'continue']).optional(),
+  whenBranch: z.string().max(100).optional(),
+  notes: z.string().max(500).optional(),
 });
 
 export const PipelineEdgeSchema = z.object({

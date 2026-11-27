@@ -145,12 +145,21 @@ export async function executeLocalSandbox(
     nodeByName.set(n.label.trim() || 'Stage', n);
   }
 
-  const stageStates: StageRunState[] = stagesOrder.flat().map((name, idx) => ({
-    id: `stage-${idx + 1}`,
-    name,
-    status: 'pending',
-  }));
+  const stageStates: StageRunState[] = stagesOrder.flat().map((name, idx) => {
+    const matchedNode = stageNodes.find((n) => (n.label.trim() || 'Stage') === name);
+    return {
+      id: `stage-${idx + 1}`,
+      nodeId: matchedNode?.id,
+      name,
+      status: 'pending',
+      logs: '',
+    };
+  });
 
+  const stateByNodeId = new Map<string, StageRunState>();
+  for (const s of stageStates) {
+    if (s.nodeId) stateByNodeId.set(s.nodeId, s);
+  }
   const stateByName = new Map(stageStates.map((s) => [s.name, s]));
   callbacks.onStagesUpdate([...stageStates]);
 
@@ -211,7 +220,10 @@ export async function executeLocalSandbox(
 
       await Promise.all(
         currentWave.map(async (node) => {
-          const state = stateByName.get(node.label.trim()) ?? stageStates[stateIdx++];
+          const state =
+            stateByNodeId.get(node.id) ??
+            stateByName.get(node.label.trim()) ??
+            stageStates[stateIdx++];
           if (!state) return;
 
           if (pipelineFailed || signal.aborted) {
@@ -219,6 +231,20 @@ export async function executeLocalSandbox(
             callbacks.onStagesUpdate([...stageStates]);
             return;
           }
+
+          if (node.disabled) {
+            state.status = 'skipped';
+            const skipMsg = `[Skipped] "${state.name}" is disabled in Studio.\n`;
+            state.logs = skipMsg;
+            callbacks.onLog(`\n--- Stage: ${state.name} ---\n${skipMsg}`);
+            callbacks.onStagesUpdate([...stageStates]);
+            return;
+          }
+
+          const appendStageLog = (text: string) => {
+            state.logs = (state.logs ?? '') + text;
+            callbacks.onLog(text);
+          };
 
           state.status = 'running';
           state.startedAt = new Date().toISOString();
@@ -230,7 +256,7 @@ export async function executeLocalSandbox(
 
           if (action.kind === 'simulated') {
             await new Promise((r) => setTimeout(r, 250));
-            callbacks.onLog(`${action.summary}\n`);
+            appendStageLog(`${action.summary}\n`);
             state.status = 'success';
           } else {
             const targetCwd =
@@ -238,17 +264,23 @@ export async function executeLocalSandbox(
                 ? path.resolve(workspaceDir, action.cwd)
                 : workspaceDir;
             await fs.mkdir(targetCwd, { recursive: true });
-            callbacks.onLog(`+ ${action.cmd}\n`);
+            appendStageLog(`+ ${action.cmd}\n`);
             const exitCode = await runShellCommand(action.cmd, targetCwd, envMap, signal, (out) =>
-              callbacks.onLog(out)
+              appendStageLog(out)
             );
             if (signal.aborted) {
               aborted = true;
               state.status = 'failed';
             } else if (exitCode !== 0) {
-              pipelineFailed = true;
               state.status = 'failed';
-              callbacks.onLog(`\n[ERROR] Stage "${state.name}" exited with code ${exitCode}\n`);
+              if (node.onError === 'continue') {
+                appendStageLog(
+                  `\n[WARN] Stage "${state.name}" exited with code ${exitCode} (continuing due to On Error = Continue)\n`
+                );
+              } else {
+                pipelineFailed = true;
+                appendStageLog(`\n[ERROR] Stage "${state.name}" exited with code ${exitCode}\n`);
+              }
             } else {
               state.status = 'success';
             }
