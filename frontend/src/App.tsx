@@ -15,6 +15,7 @@ import {
   reconnectEdge,
   useEdgesState,
   useNodesState,
+  useUpdateNodeInternals,
 } from '@xyflow/react';
 import {
   Code2,
@@ -102,6 +103,33 @@ function toFlowEdges(
   }));
 }
 
+/** Forces handleBounds measurement after graph loads or StrictMode remounts so edges always render. */
+function FlowInternalsSync({
+  revision,
+  nodeIdsKey,
+}: {
+  revision: number;
+  nodeIdsKey: string;
+}) {
+  const updateNodeInternals = useUpdateNodeInternals();
+  useEffect(() => {
+    if (!nodeIdsKey) return;
+    const ids = nodeIdsKey.split(',');
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      updateNodeInternals(ids);
+      raf2 = requestAnimationFrame(() => {
+        updateNodeInternals(ids);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [revision, nodeIdsKey, updateNodeInternals]);
+  return null;
+}
+
 export function App() {
   const [categories, setCategories] = useState<CategoryMeta[]>([]);
   const [blocks, setBlocks] = useState<BlockDefinition[]>([]);
@@ -113,6 +141,8 @@ export function App() {
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<PipelineFlowNodeData>>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  const [initialLoaded, setInitialLoaded] = useState(false);
+  const [graphRevision, setGraphRevision] = useState(0);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [rfInstance, setRfInstance] = useState<ReactFlowInstance<Node<PipelineFlowNodeData>, Edge> | null>(
     null
@@ -373,6 +403,7 @@ export function App() {
 
       setNodes(hasCrampedWire ? computeTidyLayout(rawNodes, flowEdges) : rawNodes);
       setEdges(flowEdges);
+      setGraphRevision((r) => r + 1);
       setSelectedNodeId(null);
       setInspectorOpen(false);
       setUndoStack([]);
@@ -404,8 +435,9 @@ export function App() {
     };
   }, [edges, nodes, settings]);
 
-  // Initial load from BaaS
+  // Initial load from BaaS (cancellation guard prevents React StrictMode double-load race)
   useEffect(() => {
+    let cancelled = false;
     Promise.all([
       baasApi.getCatalogBlocks(),
       baasApi.getTemplates(),
@@ -413,6 +445,7 @@ export function App() {
       baasApi.getJenkinsStatus(),
     ])
       .then(([catRes, tplRes, pipeRes, jStatus]) => {
+        if (cancelled) return;
         setCategories(catRes.categories);
         setBlocks(catRes.blocks);
         setTemplates(tplRes.templates);
@@ -425,10 +458,25 @@ export function App() {
           setActivePipelineId(first.id);
           setPipelineName(first.name);
           applyGraphToCanvas(first.graph, catMap);
-          baasApi.listPipelineRuns(first.id).then((r) => setRunHistory(r.runs)).catch(() => undefined);
+          baasApi
+            .listPipelineRuns(first.id)
+            .then((r) => {
+              if (!cancelled) setRunHistory(r.runs);
+            })
+            .catch(() => undefined);
         }
       })
-      .catch((err) => showToast(err instanceof Error ? err.message : 'Failed to connect to BaaS'));
+      .catch((err) => {
+        if (!cancelled) {
+          showToast(err instanceof Error ? err.message : 'Failed to connect to BaaS');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setInitialLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [applyGraphToCanvas]);
 
   // Debounced live compilation against BaaS (only updates nodes if diagnostics changed)
@@ -1197,6 +1245,7 @@ export function App() {
               Click <strong>+</strong> to open Blocks &amp; Templates, or double-click any block to
               edit &amp; test
             </div>
+            {initialLoaded && (
             <ReactFlow
               colorMode={theme}
               nodes={nodes}
@@ -1330,6 +1379,10 @@ export function App() {
               fitView
               fitViewOptions={{ padding: 0.25 }}
             >
+              <FlowInternalsSync
+                revision={graphRevision}
+                nodeIdsKey={nodes.map((n) => n.id).join(',')}
+              />
               <Background color="var(--border)" gap={18} />
               <Controls showZoom={false} showFitView={false} showInteractive={false}>
                 <ControlButton
@@ -1488,6 +1541,7 @@ export function App() {
                 </button>
               </Panel>
             </ReactFlow>
+            )}
 
             <InspectorPanel
               open={inspectorOpen}
