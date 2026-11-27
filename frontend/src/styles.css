@@ -275,6 +275,10 @@ textarea {
   font-size: 12.5px !important;
 }
 
+.search-input-with-icon {
+  padding-left: 34px !important;
+}
+
 .select-input,
 .text-input,
 .textarea-input {
@@ -556,6 +560,55 @@ textarea {
   font-size: 11.5px;
   color: var(--muted-foreground);
   line-height: 1.4;
+}
+
+.template-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.template-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.template-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.template-group-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--foreground);
+}
+
+.template-group-desc {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  margin-top: 2px;
+}
+
+.template-group-count {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .template-list {

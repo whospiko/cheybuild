@@ -8,6 +8,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
   {
     id: 'beginner-hello-ci',
     name: 'Beginner: Hello CI Pipeline',
+    category: 'getting-started',
     difficulty: 'Beginner',
     badge: 'Recommended Start',
     description:
@@ -72,6 +73,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
   {
     id: 'nodejs-ci-parallel',
     name: 'Node.js CI (Parallel Lint & Test)',
+    category: 'parallel-ci',
     difficulty: 'Beginner',
     badge: 'Popular',
     description:
@@ -148,6 +150,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
   {
     id: 'python-quality-pipeline',
     name: 'Python Test, Lint & Security',
+    category: 'parallel-ci',
     difficulty: 'Beginner',
     badge: 'Python',
     description:
@@ -228,6 +231,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
   {
     id: 'docker-release-approval',
     name: 'Docker Build & Production Approval',
+    category: 'multi-env-cd',
     difficulty: 'Intermediate',
     badge: 'CD Release',
     description:
@@ -314,6 +318,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
   {
     id: 'standard-build-test-deploy',
     name: 'CheyBuild CI/CD: Sequential (Build -> Test -> Deploy)',
+    category: 'getting-started',
     difficulty: 'Beginner',
     badge: 'Real-World Sequential',
     description:
@@ -413,6 +418,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
   {
     id: 'cheybuild-parallel-quality',
     name: 'CheyBuild CI: Parallel Quality Checks (failFast)',
+    category: 'parallel-ci',
     difficulty: 'Intermediate',
     badge: 'Real-World Parallel',
     description:
@@ -513,6 +519,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
   {
     id: 'multi-env-branch-promotion',
     name: 'CheyBuild Multi-Env: Branch Promotion (Dev -> QA -> Prod)',
+    category: 'multi-env-cd',
     difficulty: 'Intermediate',
     badge: 'CheyBuild GitFlow',
     description:
@@ -682,6 +689,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
   {
     id: 'multi-env-parameterized-promotion',
     name: 'CheyBuild Multi-Env: Parameterized (TARGET_ENV)',
+    category: 'multi-env-cd',
     difficulty: 'Intermediate',
     badge: 'CheyBuild Parameterized',
     description:

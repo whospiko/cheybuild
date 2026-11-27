@@ -7,7 +7,10 @@ import { PipelineGraph } from '../src/types/pipeline.js';
 
 describe('Jenkinsfile Compiler & Reverse Parser', () => {
   it('compiles all starter templates into valid Jenkinsfiles and WorkflowJob XML', () => {
+    const categories = new Set<string>();
     for (const tpl of PIPELINE_TEMPLATES) {
+      expect(['getting-started', 'parallel-ci', 'multi-env-cd']).toContain(tpl.category);
+      categories.add(tpl.category);
       const compiled = compilePipelineGraph(tpl.graph);
       expect(compiled.valid, `Template ${tpl.id} should be valid`).toBe(true);
       expect(compiled.jenkinsfile).toContain('pipeline {');
@@ -15,6 +18,7 @@ describe('Jenkinsfile Compiler & Reverse Parser', () => {
       expect(compiled.jobConfigXml).toContain('<flow-definition plugin="workflow-job">');
       expect(compiled.jobConfigXml).toContain('<sandbox>true</sandbox>');
     }
+    expect(categories.size).toBe(3);
   });
 
   it('generates parallel stages when sibling branches share a topological wave', () => {

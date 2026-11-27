@@ -106,9 +106,12 @@ export interface CategoryMeta {
   description: string;
 }
 
+export type TemplateCategory = 'getting-started' | 'parallel-ci' | 'multi-env-cd';
+
 export interface PipelineTemplate {
   id: string;
   name: string;
+  category: TemplateCategory;
   difficulty: 'Beginner' | 'Intermediate';
   badge: string;
   description: string;

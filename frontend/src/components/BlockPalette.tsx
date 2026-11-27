@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Layers, Plus, Search, Sparkles, X } from 'lucide-react';
-import { BlockCategory, BlockDefinition, BlockType, CategoryMeta, PipelineTemplate } from '../types';
+import {
+  BlockCategory,
+  BlockDefinition,
+  BlockType,
+  CategoryMeta,
+  PipelineTemplate,
+  TemplateCategory,
+} from '../types';
 import { BlockIcon } from './BlockIcon';
 
 interface BlockPaletteProps {
@@ -12,6 +19,32 @@ interface BlockPaletteProps {
   onLoadTemplate: (template: PipelineTemplate) => void;
   onClose: () => void;
 }
+
+const TEMPLATE_CATEGORY_META: Array<{
+  id: TemplateCategory;
+  shortLabel: string;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'getting-started',
+    shortLabel: 'Sequential',
+    label: 'Getting Started & Sequential',
+    description: 'Linear stage-by-stage flows with post cleanup',
+  },
+  {
+    id: 'parallel-ci',
+    shortLabel: 'Parallel CI',
+    label: 'Parallel CI & Quality Gates',
+    description: 'Simultaneous lint, unit, and security checks',
+  },
+  {
+    id: 'multi-env-cd',
+    shortLabel: 'Multi-Env CD',
+    label: 'Multi-Environment & Release',
+    description: 'Dev → QA → Staging → Prod promotion & approvals',
+  },
+];
 
 const SHORT_CATEGORY_LABEL: Record<BlockCategory, string> = {
   trigger: 'Triggers',
@@ -35,6 +68,8 @@ export function BlockPalette({
   const [tab, setTab] = useState<'blocks' | 'templates'>('blocks');
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState<BlockCategory | 'all'>('all');
+  const [templateSearch, setTemplateSearch] = useState('');
+  const [activeTemplateCategory, setActiveTemplateCategory] = useState<TemplateCategory | 'all'>('all');
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -58,6 +93,24 @@ export function BlockPalette({
       b.category.toLowerCase().includes(query)
     );
   });
+
+  const tplQuery = templateSearch.trim().toLowerCase();
+  const filteredTemplates = templates.filter((tpl) => {
+    const cat = tpl.category ?? 'getting-started';
+    const matchesCat = activeTemplateCategory === 'all' || cat === activeTemplateCategory;
+    if (!matchesCat) return false;
+    if (!tplQuery) return true;
+    return (
+      tpl.name.toLowerCase().includes(tplQuery) ||
+      tpl.description.toLowerCase().includes(tplQuery) ||
+      tpl.badge.toLowerCase().includes(tplQuery)
+    );
+  });
+
+  const groupedTemplates = TEMPLATE_CATEGORY_META.map((meta) => ({
+    meta,
+    items: filteredTemplates.filter((t) => (t.category ?? 'getting-started') === meta.id),
+  })).filter((g) => g.items.length > 0);
 
   return (
     <aside className={`palette-drawer ${open ? 'open' : ''}`} aria-hidden={!open}>
@@ -110,8 +163,7 @@ export function BlockPalette({
               />
               <input
                 ref={searchRef}
-                className="text-input w-full input-lg"
-                style={{ paddingLeft: 34 }}
+                className="text-input w-full input-lg search-input-with-icon"
                 placeholder="Search blocks (git, test, docker, notify)..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -178,61 +230,128 @@ export function BlockPalette({
           </div>
         </>
       ) : (
-        <div className="panel-scroll panel-scroll-spacious">
-          <div className="tip-box">
-            Pick a ready-made CI/CD workflow below to load all stages and connections in one click.
+        <>
+          <div className="palette-controls">
+            <div style={{ position: 'relative' }}>
+              <Search
+                size={14}
+                style={{
+                  position: 'absolute',
+                  left: 11,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'var(--text-muted)',
+                }}
+              />
+              <input
+                className="text-input w-full input-lg search-input-with-icon"
+                placeholder="Search templates (sequential, parallel, multi-env)..."
+                value={templateSearch}
+                onChange={(e) => setTemplateSearch(e.target.value)}
+              />
+            </div>
+
+            <div className="category-chips">
+              <button
+                type="button"
+                className={`cat-chip ${activeTemplateCategory === 'all' ? 'active' : ''}`}
+                onClick={() => setActiveTemplateCategory('all')}
+              >
+                All ({templates.length})
+              </button>
+              {TEMPLATE_CATEGORY_META.map((meta) => {
+                const count = templates.filter(
+                  (t) => (t.category ?? 'getting-started') === meta.id
+                ).length;
+                return (
+                  <button
+                    key={meta.id}
+                    type="button"
+                    className={`cat-chip ${activeTemplateCategory === meta.id ? 'active' : ''}`}
+                    onClick={() => setActiveTemplateCategory(meta.id)}
+                  >
+                    {meta.shortLabel} ({count})
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div className="template-list">
-            {templates.map((tpl) => (
-              <div key={tpl.id} className="template-card-lg">
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    marginBottom: 8,
-                  }}
-                >
-                  <span className="badge badge-blue">{tpl.badge}</span>
-                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                    {tpl.difficulty} · {tpl.estimatedTime}
-                  </span>
-                </div>
-                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>{tpl.name}</div>
-                <div
-                  style={{
-                    fontSize: 12.5,
-                    color: 'var(--text-secondary)',
-                    lineHeight: 1.45,
-                    marginBottom: 10,
-                  }}
-                >
-                  {tpl.description}
-                </div>
 
-                <div className="template-flow-preview">
-                  {tpl.graph.nodes.map((node, idx) => (
-                    <span key={node.id} className="template-step-chip">
-                      {node.label}
-                      {idx < tpl.graph.nodes.length - 1 && (
-                        <ArrowRight size={10} style={{ opacity: 0.6 }} />
-                      )}
-                    </span>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  className="btn btn-primary btn-lg w-full"
-                  style={{ justifyContent: 'center', marginTop: 10 }}
-                  onClick={() => onLoadTemplate(tpl)}
-                >
-                  Use This Template
-                </button>
+          <div className="panel-scroll panel-scroll-spacious">
+            {groupedTemplates.length === 0 ? (
+              <div className="empty-state-box">
+                No templates matched &ldquo;{templateSearch}&rdquo;. Try clearing the filter.
               </div>
-            ))}
+            ) : (
+              <div className="template-groups">
+                {groupedTemplates.map((group) => (
+                  <section key={group.meta.id} className="template-group">
+                    <div className="template-group-header">
+                      <div>
+                        <div className="template-group-title">{group.meta.label}</div>
+                        <div className="template-group-desc">{group.meta.description}</div>
+                      </div>
+                      <span className="template-group-count">{group.items.length}</span>
+                    </div>
+
+                    <div className="template-list">
+                      {group.items.map((tpl) => (
+                        <div key={tpl.id} className="template-card-lg">
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              marginBottom: 8,
+                            }}
+                          >
+                            <span className="badge badge-blue">{tpl.badge}</span>
+                            <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                              {tpl.difficulty} · {tpl.estimatedTime}
+                            </span>
+                          </div>
+                          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>
+                            {tpl.name}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: 12.5,
+                              color: 'var(--text-secondary)',
+                              lineHeight: 1.45,
+                              marginBottom: 10,
+                            }}
+                          >
+                            {tpl.description}
+                          </div>
+
+                          <div className="template-flow-preview">
+                            {tpl.graph.nodes.map((node, idx) => (
+                              <span key={node.id} className="template-step-chip">
+                                {node.label}
+                                {idx < tpl.graph.nodes.length - 1 && (
+                                  <ArrowRight size={10} style={{ opacity: 0.6 }} />
+                                )}
+                              </span>
+                            ))}
+                          </div>
+
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-lg w-full"
+                            style={{ justifyContent: 'center', marginTop: 10 }}
+                            onClick={() => onLoadTemplate(tpl)}
+                          >
+                            Use This Template
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            )}
           </div>
-        </div>
+        </>
       )}
     </aside>
   );
