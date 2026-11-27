@@ -3,6 +3,7 @@ import {
   addEdge,
   Background,
   Connection,
+  ConnectionMode,
   ControlButton,
   Controls,
   Edge,
@@ -11,6 +12,7 @@ import {
   Panel,
   ReactFlow,
   ReactFlowInstance,
+  reconnectEdge,
   useEdgesState,
   useNodesState,
 } from '@xyflow/react';
@@ -159,7 +161,9 @@ export function App() {
       }
     | null
   >(null);
-  const connectingSourceRef = useRef<string | null>(null);
+  const connectingStartRef = useRef<{ nodeId: string; handleType: 'source' | 'target' } | null>(
+    null
+  );
   const [undoStack, setUndoStack] = useState<Array<{ nodes: Node<PipelineFlowNodeData>[]; edges: Edge[] }>>([]);
   const [redoStack, setRedoStack] = useState<Array<{ nodes: Node<PipelineFlowNodeData>[]; edges: Edge[] }>>([]);
   const [activeRun, setActiveRun] = useState<PipelineRunRecord | null>(null);
@@ -638,13 +642,27 @@ export function App() {
     addBlockAtPosition(type, pos);
   };
 
-  const onConnect = useCallback(
-    (connection: Connection) => {
+  const connectNodesCleanly = useCallback(
+    (source: string, target: string) => {
+      if (!source || !target || source === target) return;
+      const srcNode = nodesRef.current.find((n) => n.id === source);
+      const tgtNode = nodesRef.current.find((n) => n.id === target);
+      if (srcNode?.data.blockType === 'post_action') return;
+      if (tgtNode?.data.blockType.startsWith('trigger_')) return;
+
+      const alreadyExists = edgesRef.current.some(
+        (e) => e.source === source && e.target === target
+      );
+      if (alreadyExists) return;
+
       pushUndo();
       setEdges((eds) =>
         addEdge(
           {
-            ...connection,
+            source,
+            target,
+            sourceHandle: null,
+            targetHandle: null,
             type: 'pipelineEdge',
             animated: true,
             style: { stroke: 'var(--primary)', strokeWidth: 2 },
@@ -655,6 +673,42 @@ export function App() {
           },
           eds
         )
+      );
+      setDirty(true);
+    },
+    [handleDeleteEdge, handleInsertBetweenPrompt, pushUndo, setEdges]
+  );
+
+  const onConnect = useCallback(
+    (connection: Connection) => {
+      if (!connection.source || !connection.target) return;
+      const start = connectingStartRef.current;
+      // If user dragged from a blue target handle to a green source handle, normalize forward
+      if (start?.handleType === 'target' && start.nodeId === connection.source) {
+        connectNodesCleanly(connection.target, connection.source);
+      } else {
+        connectNodesCleanly(connection.source, connection.target);
+      }
+    },
+    [connectNodesCleanly]
+  );
+
+  const onReconnect = useCallback(
+    (oldEdge: Edge, newConnection: Connection) => {
+      if (!newConnection.source || !newConnection.target) return;
+      if (newConnection.source === newConnection.target) return;
+      pushUndo();
+      setEdges((eds) =>
+        reconnectEdge(oldEdge, newConnection, eds).map((e) => ({
+          ...e,
+          type: 'pipelineEdge',
+          animated: true,
+          style: { stroke: 'var(--primary)', strokeWidth: 2 },
+          data: {
+            onInsertBetween: handleInsertBetweenPrompt,
+            onDeleteEdge: handleDeleteEdge,
+          },
+        }))
       );
       setDirty(true);
     },
@@ -1098,6 +1152,10 @@ export function App() {
               edgeTypes={edgeTypes}
               minZoom={0.15}
               maxZoom={2.5}
+              connectionMode={ConnectionMode.Loose}
+              connectionRadius={35}
+              edgesReconnectable={!canvasLocked}
+              connectionLineStyle={{ stroke: 'var(--primary)', strokeWidth: 2 }}
               nodesDraggable={!canvasLocked}
               nodesConnectable={!canvasLocked}
               elementsSelectable={!canvasLocked}
@@ -1112,23 +1170,53 @@ export function App() {
                 if (changes.some((c) => c.type === 'remove')) setDirty(true);
               }}
               onConnect={onConnect}
+              onReconnect={onReconnect}
               onConnectStart={(_e, params) => {
-                connectingSourceRef.current = params.handleType === 'source' ? params.nodeId : null;
+                if (params.nodeId && params.handleType) {
+                  connectingStartRef.current = {
+                    nodeId: params.nodeId,
+                    handleType: params.handleType,
+                  };
+                } else {
+                  connectingStartRef.current = null;
+                }
               }}
-              onConnectEnd={(event) => {
-                const sourceId = connectingSourceRef.current;
-                connectingSourceRef.current = null;
-                if (!sourceId || !rfInstance) return;
-                const target = event.target as HTMLElement | null;
-                if (target?.classList.contains('react-flow__pane')) {
-                  const clientEvent = 'changedTouches' in event ? event.changedTouches[0] : event;
+              onConnectEnd={(event, connectionState) => {
+                const start = connectingStartRef.current;
+                connectingStartRef.current = null;
+                if (!start || !rfInstance) return;
+                if (connectionState?.isValid) return;
+
+                const clientEvent = 'changedTouches' in event ? event.changedTouches[0] : event;
+                const elemUnderPointer = document.elementFromPoint(
+                  clientEvent.clientX,
+                  clientEvent.clientY
+                ) as HTMLElement | null;
+                const nodeEl = elemUnderPointer?.closest('.react-flow__node[data-id]') as
+                  | HTMLElement
+                  | null;
+                const droppedNodeId = nodeEl?.getAttribute('data-id');
+
+                if (droppedNodeId && droppedNodeId !== start.nodeId) {
+                  if (start.handleType === 'source') {
+                    connectNodesCleanly(start.nodeId, droppedNodeId);
+                  } else {
+                    connectNodesCleanly(droppedNodeId, start.nodeId);
+                  }
+                  return;
+                }
+
+                if (
+                  start.handleType === 'source' &&
+                  elemUnderPointer?.classList.contains('react-flow__pane')
+                ) {
                   const flowPosition = rfInstance.screenToFlowPosition({
                     x: clientEvent.clientX,
                     y: clientEvent.clientY,
                   });
                   setQuickAddState({
                     mode: 'after',
-                    sourceNodeId: sourceId,
+                    sourceNodeId: start.nodeId,
                     screenX: clientEvent.clientX,
                     screenY: clientEvent.clientY,
                     flowPosition,

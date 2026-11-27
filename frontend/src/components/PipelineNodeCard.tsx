@@ -134,7 +134,8 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
         <Handle
           type="target"
           position={Position.Left}
-          style={{ width: 10, height: 10, background: 'var(--primary)', border: '2px solid var(--card)' }}
+          className="jdd-handle jdd-handle-target"
+          style={{ width: 13, height: 13, background: 'var(--primary)', border: '2px solid var(--card)' }}
         />
       )}
 
@@ -203,7 +204,8 @@ export function PipelineNodeCard({ id, data, selected }: NodeProps) {
           <Handle
             type="source"
             position={Position.Right}
-            style={{ width: 10, height: 10, background: 'var(--success)', border: '2px solid var(--card)' }}
+            className="jdd-handle jdd-handle-source"
+            style={{ width: 13, height: 13, background: 'var(--success)', border: '2px solid var(--card)' }}
           />
           <button
             type="button"

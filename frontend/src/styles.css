@@ -843,7 +843,7 @@ textarea {
 
 .node-add-next-btn {
   position: absolute;
-  right: -24px;
+  right: -32px;
   top: 50%;
   transform: translateY(-50%);
   width: 18px;
@@ -860,6 +860,15 @@ textarea {
   transition: opacity 0.14s, background 0.14s, border-color 0.14s;
   z-index: 8;
   box-shadow: var(--shadow-sm);
+}
+
+.jdd-handle {
+  transition: box-shadow 0.12s ease;
+  z-index: 12;
+}
+
+.jdd-handle:hover {
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--ring) 32%, transparent);
 }
 
 .flow-node-card:hover .node-add-next-btn,
