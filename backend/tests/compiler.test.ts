@@ -526,25 +526,48 @@ describe('Jenkinsfile Compiler & Reverse Parser', () => {
     expect(qaRun.stages.find((s) => s.name === 'Deploy to Production')?.status).toBe('skipped');
     expect(qaLogs).toContain("Bound 'qa-server-creds' to DEPLOY_CREDS (masked)");
 
-    // Compile & run parameterized TARGET_ENV template on targetEnv='qa'
+    // Compile & run BOTH CheyBuild multi-env templates in Sandbox
+    const branchTpl = PIPELINE_TEMPLATES.find((t) => t.id === 'multi-env-branch-promotion')!;
+    const branchCompiled = compilePipelineGraph(branchTpl.graph);
+    expect(branchCompiled.valid).toBe(true);
+    expect(branchCompiled.jenkinsfile).toContain('failFast true');
+    expect(branchCompiled.jenkinsfile).toContain("archiveArtifacts artifacts: 'backend/dist/**,frontend/dist/**'");
+    expect(branchCompiled.jenkinsfile).toContain("DEPLOY_CREDS = credentials('cheybuild-prod-creds')");
+
+    const branchDevRun = await executeLocalSandbox(
+      'multi-env-tpl-branch-dev',
+      branchTpl.graph,
+      branchCompiled.stagesOrder,
+      false,
+      new AbortController().signal,
+      { onLog: () => undefined, onStagesUpdate: () => undefined },
+      { branch: 'develop' }
+    );
+    expect(branchDevRun.status).toBe('success');
+    expect(branchDevRun.stages.find((s) => s.name === 'Deploy to Dev')?.status).toBe('success');
+    expect(branchDevRun.stages.find((s) => s.name === 'Deploy to QA')?.status).toBe('skipped');
+    expect(branchDevRun.stages.find((s) => s.name === 'Deploy to Production')?.status).toBe('skipped');
+
     const paramTpl = PIPELINE_TEMPLATES.find((t) => t.id === 'multi-env-parameterized-promotion')!;
     const paramCompiled = compilePipelineGraph(paramTpl.graph);
     expect(paramCompiled.valid).toBe(true);
     expect(paramCompiled.jenkinsfile).toContain("choice(name: 'TARGET_ENV', choices: ['dev', 'qa', 'staging', 'prod']");
+    expect(paramCompiled.jenkinsfile).toContain("when { expression { params.TARGET_ENV == 'staging' } }");
     expect(paramCompiled.jenkinsfile).toContain("when { expression { params.TARGET_ENV == 'prod' } }");
 
     const paramRun = await executeLocalSandbox(
-      'multi-env-param-qa',
+      'multi-env-param-staging',
       paramTpl.graph,
       paramCompiled.stagesOrder,
       false,
       new AbortController().signal,
       { onLog: () => undefined, onStagesUpdate: () => undefined },
-      { targetEnv: 'qa' }
+      { targetEnv: 'staging' }
     );
     expect(paramRun.status).toBe('success');
     expect(paramRun.stages.find((s) => s.name === 'Deploy Dev')?.status).toBe('skipped');
-    expect(paramRun.stages.find((s) => s.name === 'Deploy QA')?.status).toBe('success');
+    expect(paramRun.stages.find((s) => s.name === 'Deploy QA')?.status).toBe('skipped');
+    expect(paramRun.stages.find((s) => s.name === 'Deploy Staging')?.status).toBe('success');
     expect(paramRun.stages.find((s) => s.name === 'Deploy Production')?.status).toBe('skipped');
   });
 });
